@@ -4,6 +4,7 @@
 
 <script lang="ts">
 	import { toast } from "@zerodevx/svelte-toast";
+	import { get } from "svelte/store";
 
 	import "@xterm/xterm/css/xterm.css";
 
@@ -54,9 +55,10 @@
 	let readline: ReadlineLike | null = null;
 	let resizeObserver: ResizeObserver | null = null;
 	/**
-	 * Output written while read() is pending would land on top of the prompt:
-	 * xterm-readline has no print-above-prompt support. Queue it and flush once
-	 * the line has been submitted.
+	 * The prompt is only open while the session is idle, so log output usually
+	 * prints directly. Output that arrives while a read() is genuinely pending
+	 * would land on top of the prompt (xterm-readline has no print-above-prompt
+	 * support), so queue it and flush once the line has been submitted.
 	 */
 	let reading = false;
 	let pendingOutput: string[] = [];
@@ -129,6 +131,31 @@
 		const disposedPromise = new Promise<null>((resolve) => {
 			resolveDisposed = () => resolve(null);
 		});
+		/**
+		 * The prompt stays closed while EPF works, because xterm-readline cannot
+		 * print output above it: waiting for idle keeps the console a live log
+		 * for runs started from another tab or by a fetch.
+		 */
+		let stopIdleWait: (() => void) | null = null;
+		const waitForIdle = (): Promise<void> => {
+			if (!get(epfSession.busy)) {
+				return Promise.resolve();
+			}
+			return new Promise<void>((resolve) => {
+				const unsubscribe = epfSession.busy.subscribe((busy) => {
+					if (busy) {
+						return;
+					}
+					unsubscribe();
+					stopIdleWait = null;
+					resolve();
+				});
+				stopIdleWait = () => {
+					unsubscribe();
+					resolve();
+				};
+			});
+		};
 		let releaseSubscriptions: (() => void) | null = null;
 
 		ready = false;
@@ -226,6 +253,11 @@
 			}
 
 			while (!disposed) {
+				// A prompt would swallow log output while EPF is running.
+				await Promise.race([waitForIdle(), disposedPromise]);
+				if (disposed) {
+					break;
+				}
 				reading = true;
 				let line: string | null;
 				try {
@@ -261,6 +293,8 @@
 			pendingOutput = [];
 			resolveDisposed?.();
 			resolveDisposed = null;
+			stopIdleWait?.();
+			stopIdleWait = null;
 			releaseSubscriptions?.();
 			releaseSubscriptions = null;
 			resizeObserver?.disconnect();
