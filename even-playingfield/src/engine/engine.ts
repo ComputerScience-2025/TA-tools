@@ -195,17 +195,13 @@ export class Engine {
             }
         }
 
-        // Execute all non-rejected runs in parallel
-        const settled = await Promise.allSettled(runs.map((r) => r.promise));
-
-        // Collect results and clear in-flight tracking
-        const completedSlugs = new Set<string>();
-        for (let i = 0; i < settled.length; i++) {
-            const run = runs[i]!;
-            const outcome = settled[i]!;
-            completedSlugs.add(run.slug);
-            if (outcome.status === "fulfilled") {
-                const value = outcome.value;
+        // Execute all non-rejected runs in parallel. Each run reports as soon as
+        // it settles, so hosts can record its output file and refresh their
+        // lists while the remaining runs are still going.
+        const settledResults: WorkflowRunResult[] = [];
+        await Promise.all(runs.map(async (run, index) => {
+            try {
+                const value = await run.promise;
                 const result: WorkflowRunResult = {
                     slug: run.slug,
                     runNumber: run.runNumber,
@@ -217,26 +213,31 @@ export class Engine {
                     testCases: "testCases" in value ? value.testCases : undefined,
                     sessionId: "sessionId" in value ? value.sessionId : undefined,
                 };
-                results.push(result);
+                settledResults[index] = result;
                 this.emit({ type: "run-finished", result });
                 if (result.sessionId !== undefined) {
                     this.emit({ type: "session-changed", id: result.sessionId });
                 }
-            } else {
-                const errorMsg = errorMessage(outcome.reason);
-                this.logger.log("warn", `Workflow '${run.slug}' run ${run.runNumber} failed: ${errorMsg}`, { data: [outcome.reason] });
+            } catch (error) {
+                const errorMsg = errorMessage(error);
+                this.logger.log("warn", `Workflow '${run.slug}' run ${run.runNumber} failed: ${errorMsg}`, { data: [error] });
                 const result: WorkflowRunResult = { slug: run.slug, runNumber: run.runNumber, status: "failed", error: errorMsg };
-                results.push(result);
+                settledResults[index] = result;
                 this.emit({ type: "run-finished", result });
             }
+            this.emit({ type: "files-changed" });
+        }));
+
+        // Results keep the run order; rejected entries stay first, as before.
+        for (let index = 0; index < runs.length; index++) {
+            results.push(settledResults[index]!);
         }
 
         // Remove completed slugs from in-flight set
-        for (const slug of completedSlugs) {
-            this.inFlightSlugs.delete(slug);
+        for (const run of runs) {
+            this.inFlightSlugs.delete(run.slug);
         }
 
-        this.emit({ type: "files-changed" });
         return results;
     }
 
