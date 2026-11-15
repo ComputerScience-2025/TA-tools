@@ -761,6 +761,9 @@ class EpfSession {
 				modification_time: new Date(info.mtimeMs).toISOString()
 			});
 		}
+		// Runs finish (and are recorded) in completion order; present the list by
+		// name, matching the output viewer's ordering.
+		entries.sort((a, b) => a.name.localeCompare(b.name));
 		return entries;
 	}
 
