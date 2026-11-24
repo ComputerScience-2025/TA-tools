@@ -1,6 +1,6 @@
 import {get} from "svelte/store";
 
-import {Octokit} from "octokit";
+import {Octokit, RequestError} from "octokit";
 
 import {GITHUB_PAT} from "$lib/stores";
 
@@ -80,8 +80,39 @@ export const GitHubWrapper = {
             content: comment.body || "",
             filepath: comment.path || "unknown",
         }));
+    },
+    checkTokenLiveness: async (token: string): Promise<GitHubTokenLiveness> => {
+        // A fresh client per check: the module-level `octokit` above captures the token at import
+        // time, so it would verify whatever token was loaded with the page.
+        let client = new Octokit({
+            auth: token,
+        });
+
+        try {
+            let resp = await client.rest.users.getAuthenticated();
+            let scopes = (resp.headers["x-oauth-scopes"] || "")
+                .split(",")
+                .map(scope => scope.trim())
+                .filter(scope => scope.length > 0);
+            return {state: "alive", scopes};
+        } catch (e) {
+            // 401 means GitHub rejected the credential: expired, revoked, or mistyped.
+            // Anything else (rate limit, network, CORS) leaves the token unverified.
+            if (e instanceof RequestError && e.status === 401) {
+                return {state: "rejected", status: 401, message: e.message};
+            }
+
+            let status = e instanceof RequestError ? e.status : undefined;
+            let message = e instanceof Error ? e.message : String(e);
+            return {state: "unknown", message: status === undefined ? message : `HTTP ${status}: ${message}`};
+        }
     }
 }
+
+export type GitHubTokenLiveness =
+    | {state: "alive", scopes: string[]}
+    | {state: "rejected", status: number, message: string}
+    | {state: "unknown", message: string};
 
 export type GitHubPullRequestReviewEntry = {
     review_id: number,

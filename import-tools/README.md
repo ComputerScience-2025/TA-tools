@@ -29,6 +29,23 @@ Finally, export the roster with repository links for spreadsheet
 bun run roster-export
 ```
 
+## Notifying Reviewers That a Review Is Available
+To ping the read-only collaborators of each student repository after a review is published on the assignment PR:
+
+```bash
+bun run notify-review
+```
+
+The tool prompts for the roster file, course name, section name, and assignment name, then scans every roster repository for:
+
+1. The PR whose head branch (or `Assignment: <name>` title) matches the assignment.
+2. At least one submitted (non-`PENDING`) review on that PR.
+3. A collaborator with read-only (`pull`) access, excluding the PR author and the token's own user.
+
+It prints the full plan and skips repositories with no match, no review, no read-only collaborator, or an existing ping. Nothing is posted until you confirm twice: once for the plan, then again for the exact comment bodies. Each comment carries a hidden `<!-- import-tools:review-ping -->` marker, so re-running skips PRs that were already pinged.
+
+Answer `yes` to "Include team-based read-only access?" to also resolve access granted through teams (slower: it lists teams and their members for every repository).
+
 ## Uploading Base Files to Repositories
 To upload base files (e.g., starter code, assignment templates) to all student repositories:
 

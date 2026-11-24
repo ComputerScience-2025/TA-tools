@@ -9,6 +9,7 @@
     "upload-files": "bun run src/upload-files.ts",
     "upload-base-files": "bun run src/upload-base-files.ts",
     "close-prs": "bun run src/close-prs.ts",
+    "notify-review": "bun run src/notify-review.ts",
     "test-filename-parser": "bun run src/test-filename-parser.ts",
     "roster-convert": "bun run src/roster-convert.ts",
     "roster-export": "bun run src/roster-export.ts"
