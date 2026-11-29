@@ -56,7 +56,7 @@ export type CommandContext = {
     exitMessage?: string;
 };
 
-type CommandHelpEntry = {
+export type CommandHelpEntry = {
     /** Command names, including aliases, e.g. `exit / quit`. */
     names: string;
     args: string;
@@ -94,17 +94,29 @@ const HELP_WRAP_INDENT = `  ${" ".repeat(HELP_LABEL_WIDTH)}`;
 /** All recognized command names — exported for tab-completion. */
 export const COMMAND_NAMES: readonly string[] = COMMAND_HELP.flatMap((entry) => entry.names.split(" / "));
 
+/**
+ * The command table with each summary resolved for the host. The repo renders
+ * this in more than one place (the console guide, the `help` command), so it is
+ * the single source of truth for what a command is called and does.
+ */
+export function commandHelp(host: CommandHost = "cli"): CommandHelpEntry[] {
+    return COMMAND_HELP.map((entry) => ({
+        names: entry.names,
+        args: entry.args,
+        summary: host === "web" && entry.webSummary !== undefined ? entry.webSummary : entry.summary,
+    }));
+}
+
 /** Help text for a host. The commands are identical; two summaries are not. */
 export function helpText(host: CommandHost = "cli"): string {
     const lines = ["Available commands:"];
-    for (const entry of COMMAND_HELP) {
-        const summary = host === "web" && entry.webSummary !== undefined ? entry.webSummary : entry.summary;
+    for (const entry of commandHelp(host)) {
         const label = entry.args.length > 0 ? `${entry.names} ${entry.args}` : entry.names;
         if (label.length > HELP_LABEL_WIDTH) {
             lines.push(`  ${label}`);
-            lines.push(`${HELP_WRAP_INDENT}${summary}`);
+            lines.push(`${HELP_WRAP_INDENT}${entry.summary}`);
         } else {
-            lines.push(`  ${label.padEnd(HELP_LABEL_WIDTH)}${summary}`);
+            lines.push(`  ${label.padEnd(HELP_LABEL_WIDTH)}${entry.summary}`);
         }
     }
     return lines.join("\n");

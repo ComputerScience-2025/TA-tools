@@ -13,6 +13,8 @@
 	import { epfSession } from "$lib/epf/session";
 	import { darkMode } from "$lib/stores";
 
+	import ConsoleGuide from "./ConsoleGuide.svelte";
+
 	const { configLoaded, logs, busy, consoleEpoch } = epfSession;
 
 	let container: HTMLDivElement;
@@ -226,7 +228,7 @@
 				return false;
 			});
 
-			rl.println("\x1b[90mEPF browser session. Type 'help' for commands, 'exit' does nothing here.\x1b[0m");
+			rl.println("\x1b[90mEPF browser session. Type 'help' for commands, or expand the console guide below.\x1b[0m");
 
 			try {
 				await epfSession.ensure();
@@ -353,6 +355,13 @@
 </div>
 
 <div class="console" bind:this={container}></div>
+
+<details class="box mt-3" open={!$configLoaded}>
+	<summary class="has-text-weight-semibold">Console guide</summary>
+	<div class="mt-3">
+		<ConsoleGuide />
+	</div>
+</details>
 
 {#if !ready}
 	<p class="is-size-7 has-text-grey mt-2">Starting the console…</p>

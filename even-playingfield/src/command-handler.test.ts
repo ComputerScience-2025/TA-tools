@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
-import { executeLs, helpText, parseAndExecute } from "./command-handler.ts";
+import { commandHelp, executeLs, helpText, parseAndExecute } from "./command-handler.ts";
 import { toPosixPath } from "./platform/path.ts";
 import { BunFileSystem } from "./platform/bun/bun-fs.ts";
 import type { CommandContext, CommandTarget } from "./command-handler.ts";
@@ -210,6 +210,24 @@ describe("parseAndExecute", () => {
         expect(web).toContain("close the browser tab");
         for (const command of ["run", "rerun", "clear", "status", "list", "ls", "chat", "reload", "help", "exit", "quit"]) {
             expect(cli).toContain(command);
+        }
+    });
+
+    test("commandHelp exposes the table the help text is built from", () => {
+        const cli = commandHelp("cli");
+        const web = commandHelp("web");
+
+        expect(cli.length).toBeGreaterThan(0);
+        for (const entry of cli) {
+            expect(entry.names.length).toBeGreaterThan(0);
+            expect(entry.summary.length).toBeGreaterThan(0);
+        }
+        // Aliases stay in one entry so the console guide renders a single row.
+        expect(cli.find((entry) => entry.names === "exit / quit")?.summary).toBe("Shut down the program");
+        expect(web.find((entry) => entry.names === "exit / quit")?.summary).toContain("close the browser tab");
+        // The formatted text must not drift from the structured table.
+        for (const entry of web) {
+            expect(helpText("web")).toContain(entry.names.split(" / ")[0]!);
         }
     });
 

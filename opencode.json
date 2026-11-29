@@ -25,14 +25,16 @@
         "@sveltejs/mcp"
       ]
     },
-    "chrome-devtools": {
-      "type": "local",
-      "command": [
-        "bunx",
-        "-y",
-        "chrome-devtools-mcp@latest",
-        "--autoConnect"
-      ]
+    "servers": {
+      "chrome-devtools": {
+        "type": "local",
+        "command": [
+          "bunx",
+          "-y",
+          "chrome-devtools-mcp@latest"
+        ],
+        "disabled": true
+      }
     }
   },
   "plugin": [

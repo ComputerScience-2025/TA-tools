@@ -76,14 +76,17 @@
 			return;
 		}
 		isFetching = true;
+		// Capture the selection (and its modification time) before awaiting the
+		// list: a click that lands while the request is in flight must be detected
+		// afterwards, not adopted as the "previous" selection.
+		const previousSelected = selectedName;
+		const previousModTime = fileList.find((file) => file.name === previousSelected)?.modification_time ?? "";
 		try {
 			// Only show the loading state on the initial fetch (no files yet).
 			if (fileList.length === 0) {
 				listLoadState = "loading";
 			}
 			const entries = await source.list();
-			const previousSelected = selectedName;
-			const previousModTime = fileList.find((file) => file.name === previousSelected)?.modification_time ?? "";
 			fileList = entries;
 			listLoadState = "ready";
 			listErrorMessage = "";
@@ -199,6 +202,10 @@
 				<ul class="menu-list file-list">
 					{#each fileList as file (file.name)}
 						<li>
+							<!-- Keep the active state in the class string, not a `class:`
+							     directive: the directive path used to leave stale rows
+							     highlighted (6e90d19), and the batch fix that clears old
+							     rows is in svelte >= 5.58.1. -->
 							<button
 								class={"button is-text is-fullwidth has-text-left menu-item-btn" + (selectedName === file.name ? " is-active" : "")}
 								onclick={() => void selectFile(file.name)}
