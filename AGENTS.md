@@ -82,7 +82,9 @@ Remote URL configs are treated as live. `loadRawConfig` leaves caching to the br
 `applyConfig()` updates a same-source config without replacing the `Engine` (results and listeners survive), and `reload` emits
 `config-reloaded` so the host's text cache stays in step.
 
-S3-compatible upload is a single-file save, not a workspace export. `Save as → S3 bucket` uses `@aws-sdk/client-s3` (lazy-loaded,
+S3-compatible upload is a single-file publish action, not a workspace export, and not a primary store: the browser config
+library stays authoritative. Each library file has an `Upload to S3` action (the editor's Save as does not target S3). It uses
+`@aws-sdk/client-s3` (lazy-loaded,
 with `@smithy/fetch-http-handler` so Bun and browsers share the same fetch path). Addressing style is explicit and required, never
 inferred: `EPF_S3_ADDRESSING_STYLE=path` (`endpoint/bucket/key`) or `virtual` (`bucket.endpoint/key`). Use `virtual` for B2 and
 AWS, `path` for R2/MinIO. Settings are the `EPF_S3_*` variables in `env-vars.ts` (endpoint, region, bucket, optional prefix,
@@ -147,8 +149,9 @@ Browser EPF integration:
 - The Config tab is an interactive editor, not a textarea. `src/lib/epf/config-editor.svelte.ts` owns the raw parsed document,
   validation, preview, dirty tracking and draft autosave; `apps/epf/config/ConfigNode.svelte` renders the tree from
   `util/config-form-schema.ts` (derived from `ConfigSchema`), and `apps/epf/config/library/+page.svelte` manages the home
-  library + workspace config picker. Editing operations live in `util/config-object.ts`; keep them pure and cover them with
-  `bun test` in `even-playingfield`.
+  library (with its S3 upload action); workspace files are opened and renamed from the Source tab and the Editor, and the active
+  workspace is shown in the global EPF header (`apps/epf/EpfStatus.svelte`) on every tab. Editing operations live in
+  `util/config-object.ts`; keep them pure and cover them with `bun test` in `even-playingfield`.
 - The library is `/epf/home/<name>.toml`, outside `/epf/workspaces`, so quota/TTL cleanup never removes it. A workspace with no
   config falls back to the selected library default (or `epf.toml`/a single file). `WebEPF.saveConfigToPath()` is the
   path-explicit save the editor uses; do not save through the engine's current source when the editor is on a different file.
@@ -211,7 +214,7 @@ Note: since it is a git submodule, need to check for uncommitted changes separat
 | `@smithy/fetch-http-handler` | `even-playingfield` (runtime), `ta-dashboard` | Apache-2.0 | Makes the S3 SDK use `fetch` in Bun and the browser (and lets tests stub it) |
 
 The bundled web graph is ~90 KB gzip for storage + glob and ~155 KB gzip with the terminal; it is loaded only on `/apps/epf`
-through dynamic imports. The S3 SDK is a separate lazy chunk fetched only when "Save as → S3 bucket" is used. Note the LGPL
+through dynamic imports. The S3 SDK is a separate lazy chunk fetched only when a library config is uploaded to S3. Note the LGPL
 dependency if the dashboard is ever served publicly (source-availability applies).
 
 ---

@@ -22,7 +22,7 @@ export const CONFIG_URL_ENV_VAR = "EPF_CONFIG_URL";
 /** Token for GitHub downloads (`epf download`, and the web GitHub source). */
 export const GITHUB_PAT_ENV_VAR = "EPF_DOWNLOAD_GITHUB_PAT";
 
-/** S3-compatible object storage used by "Save as → S3 bucket". */
+/** S3-compatible object storage used by "Upload to S3" in the config library. */
 export const S3_ENDPOINT_ENV_VAR = "EPF_S3_ENDPOINT";
 export const S3_REGION_ENV_VAR = "EPF_S3_REGION";
 export const S3_BUCKET_ENV_VAR = "EPF_S3_BUCKET";

@@ -14,7 +14,7 @@
 
 	import type { ResultFileSource } from "$lib/results/file-sources";
 
-	const { activeWorkspace, files, busy, chatSessions, writeBlocked, workspaceMissing } = epfSession;
+	const { files, busy, chatSessions, writeBlocked, workspaceMissing } = epfSession;
 	let source = $state<ResultFileSource | null>(null);
 	let message = $state("");
 	let view = $state<"files" | "chats">("files");
@@ -50,7 +50,6 @@
 <div class="is-flex is-justify-content-space-between is-align-items-center mb-3">
 	<div>
 		<p class="is-size-7 has-text-grey">
-			Active workspace: <code>{$activeWorkspace?.label ?? "(none)"}</code> ·
 			{$files.length} file(s) in the workspace
 		</p>
 	</div>

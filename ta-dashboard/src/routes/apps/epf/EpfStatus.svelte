@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { errorMessage } from "$epf/util/errors.ts";
 
-	import { configHref } from "$lib/epf/routes.ts";
+	import { configHref, epfHref } from "$lib/epf/routes.ts";
 	import { epfSession } from "$lib/epf/session";
 
 	interface Props {
@@ -11,7 +11,7 @@
 
 	let { sessionError }: Props = $props();
 
-	const { busy, configLoaded, persistent, error, usage, writeBlocked } = epfSession;
+	const { busy, configLoaded, persistent, error, usage, writeBlocked, initialized, activeWorkspace, workspaceMissing } = epfSession;
 
 	let lockFree = $state(false);
 	let takeoverError = $state<string | null>(null);
@@ -60,12 +60,38 @@
 	};
 </script>
 
-<div class="is-flex is-justify-content-space-between is-align-items-center mb-3">
+<div class="epf-header mb-3">
 	<div>
 		<h1 class="title is-4 mb-1">EPF in the browser</h1>
 		<p class="is-size-7 has-text-grey">
 			Fetch or upload submissions, run analysis workflows and read the results — all client-side.
 		</p>
+	</div>
+	<div class="epf-workspace">
+		{#if $initialized}
+			<span class="is-size-7 has-text-grey">Active workspace</span>
+			{#if $activeWorkspace !== null}
+				<a
+					class={"tag is-light" + ($workspaceMissing ? " is-warning" : "")}
+					href={epfHref("source")}
+					title={`${$activeWorkspace.label}${$workspaceMissing ? " — files are missing" : ""} — open Source to switch`}
+					aria-label={`Active workspace: ${$activeWorkspace.label}. Open the Source tab to switch.`}
+				>
+					<span class="workspace-label">{$activeWorkspace.label}</span>
+				</a>
+				{#if $workspaceMissing}
+					<span class="tag is-warning is-light">files missing</span>
+				{/if}
+			{:else}
+				<a
+					class="tag is-warning is-light"
+					href={epfHref("source")}
+					title="Open the Source tab to fetch or create a workspace."
+				>
+					No workspace
+				</a>
+			{/if}
+		{/if}
 	</div>
 	<div class="has-text-right">
 		{#if $busy}
@@ -142,3 +168,45 @@
 		<div class="message-body">{$error}</div>
 	</article>
 {/if}
+
+<style>
+	.epf-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: 0.75rem 1rem;
+	}
+
+	/* The workspace chip fills the space between the title and the status tags,
+	   so the active workspace is visible on every EPF tab. */
+	.epf-workspace {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.5rem;
+		flex: 1 1 auto;
+		min-width: 0;
+	}
+
+	.workspace-label {
+		display: inline-block;
+		max-width: 28rem;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		vertical-align: bottom;
+	}
+
+	.epf-workspace .tag {
+		max-width: 100%;
+		min-width: 0;
+	}
+
+	@media (max-width: 768px) {
+		.workspace-label {
+			max-width: 12rem;
+		}
+	}
+</style>

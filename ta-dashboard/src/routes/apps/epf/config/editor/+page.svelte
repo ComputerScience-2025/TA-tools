@@ -15,6 +15,7 @@
 	} from "$lib/epf/config-model.ts";
 	import { configHref } from "$lib/epf/routes.ts";
 	import { epfSession } from "$lib/epf/session";
+	import { isSaveShortcut } from "$lib/epf/shortcuts.ts";
 
 	import type { ConfigIssue, ConfigSource } from "$epf/util/config-loader.ts";
 
@@ -23,24 +24,16 @@
 	let loadError = $state("");
 	let showSaveAs = $state(false);
 	let saveName = $state("epf.toml");
-	let saveTarget = $state<"workspace" | "home" | "s3">("workspace");
+	let saveTarget = $state<"workspace" | "home">("workspace");
 	let saveOverwrite = $state(false);
-	let saveForce = $state(false);
 	let saveMakeDefault = $state(false);
 	let saveError = $state("");
-	let s3TestMessage = $state("");
-	let s3TestError = $state(false);
-	let s3Testing = $state(false);
 	let showRename = $state(false);
 	let renameName = $state("");
 	let renameError = $state("");
 
-	const { busy, configLoaded, configIssues, envValues, configText, activeWorkspace, configSource, writeBlocked } = epfSession;
+	const { busy, configLoaded, configIssues, configText, activeWorkspace, configSource, writeBlocked } = epfSession;
 	const canWrite = $derived($writeBlocked === null);
-	const s3Settings = $derived.by(() => {
-		void $envValues;
-		return epfSession.getS3Settings();
-	});
 	const issueList = $derived(
 		configEditor.validation !== null && !configEditor.validation.ok
 			? configEditor.validation.structuredIssues
@@ -53,6 +46,7 @@
 		configEditor.validation !== null &&
 		configEditor.validation.ok
 	);
+	const saveDisabled = $derived($busy || !canWrite || !canSave || configEditor.readOnly);
 	const homeDir = $derived(epfSession.getHomeDir());
 	const engineLabel = $derived(
 		$configSource === null
@@ -79,24 +73,6 @@
 		const text = errorMessage(err);
 		message = text;
 		actionIssues = text.split("\n");
-	};
-
-	const testS3 = async (): Promise<void> => {
-		s3Testing = true;
-		s3TestMessage = "";
-		s3TestError = false;
-		try {
-			const result = await epfSession.testS3Connection(saveName);
-			s3TestError = !result.ok;
-			s3TestMessage = result.ok
-				? `Connected to ${result.bucket} using ${result.addressingStyle} addressing (key: ${result.key}).`
-				: result.message;
-		} catch (err) {
-			s3TestError = true;
-			s3TestMessage = errorMessage(err);
-		} finally {
-			s3Testing = false;
-		}
 	};
 
 	// Keep a clean editor in sync when the engine reloads the same source from
@@ -224,17 +200,10 @@
 		showSaveAs = true;
 		showRename = false;
 		saveName = sourceFileName(configEditor.source);
-		if (configEditor.source?.kind === "url" && s3Settings.ok) {
-			saveTarget = "s3";
-		} else {
-			saveTarget = sourceIsHome ? "home" : "workspace";
-		}
+		saveTarget = sourceIsHome ? "home" : "workspace";
 		saveOverwrite = false;
-		saveForce = false;
 		saveMakeDefault = false;
 		saveError = "";
-		s3TestMessage = "";
-		s3TestError = false;
 	};
 
 	const closeSaveAs = (): void => {
@@ -254,31 +223,6 @@
 		}
 		try {
 			const text = configEditor.previewText;
-			if (saveTarget === "s3") {
-				const saved = await epfSession.saveConfigToS3(text, {
-					key: saveName,
-					overwrite: saveOverwrite,
-					force: saveForce
-				});
-				const label = `saved to s3://${saved.bucket}/${saved.key}`;
-				if (saved.publicURL !== null) {
-					try {
-						await epfSession.loadConfigSource({ kind: "url", url: saved.publicURL });
-						await configEditor.commitSaved({ kind: "url", url: saved.publicURL }, text);
-						message = `Saved to s3://${saved.bucket}/${saved.key} and loaded ${saved.publicURL}.`;
-					} catch (err) {
-						await epfSession.applyConfigText(text, label);
-						await configEditor.commitSaved({ kind: "inline", text, label }, text);
-						message = `Saved to s3://${saved.bucket}/${saved.key}, but loading the public URL failed: ${errorMessage(err)}. The saved text is applied for this session.`;
-					}
-				} else {
-					await epfSession.applyConfigText(text, label);
-					await configEditor.commitSaved({ kind: "inline", text, label }, text);
-					message = `Saved to s3://${saved.bucket}/${saved.key}. Set EPF_S3_PUBLIC_BASE_URL to open it as a URL.`;
-				}
-				showSaveAs = false;
-				return;
-			}
 			const source = saveTarget === "home"
 				? await epfSession.saveConfigToHome(text, saveName, {
 					overwrite: saveOverwrite,
@@ -291,6 +235,21 @@
 		} catch (err) {
 			saveError = errorMessage(err);
 		}
+	};
+
+	const handleSaveShortcut = (event: KeyboardEvent): void => {
+		if (!isSaveShortcut(event)) {
+			return;
+		}
+		event.preventDefault();
+		if (event.repeat || saveDisabled) {
+			return;
+		}
+		if (showSaveAs) {
+			void saveAs();
+			return;
+		}
+		void save();
 	};
 
 	const openRename = (): void => {
@@ -389,6 +348,8 @@
 		(element as HTMLElement).focus?.();
 	};
 </script>
+
+<svelte:window onkeydown={handleSaveShortcut} />
 
 	{#if loadError.length > 0}
 		<article class="message is-danger is-small">
@@ -498,10 +459,10 @@
 
 		<div class="is-flex is-justify-content-space-between is-align-items-center mb-3">
 			<div class="buttons mb-0">
-				<button type="button" class="button is-small is-primary" onclick={() => void save()} disabled={$busy || !canWrite || !canSave || configEditor.readOnly}>
+				<button type="button" class="button is-small is-primary" onclick={() => void save()} disabled={saveDisabled} title="Save (Ctrl+S / Cmd+S)" aria-keyshortcuts="Control+S Meta+S">
 					Save
 				</button>
-				<button type="button" class="button is-small" onclick={openSaveAs} disabled={$busy || !canWrite || !canSave || configEditor.readOnly}>Save as…</button>
+				<button type="button" class="button is-small" onclick={openSaveAs} disabled={saveDisabled}>Save as…</button>
 				<button type="button" class="button is-small" onclick={() => void applySession()} disabled={$busy || !canWrite || !canSave || configEditor.readOnly}>Apply for this session</button>
 				<button type="button" class="button is-small" onclick={openRename} disabled={$busy || !canWrite || configEditor.readOnly || configEditor.source?.kind !== "path" || configEditor.dirty}>Rename</button>
 				<button type="button" class="button is-small" onclick={exportToml}>Export .toml</button>
@@ -525,16 +486,15 @@
 								<select
 									id="save-target"
 									value={saveTarget}
-									onchange={(event) => (saveTarget = event.currentTarget.value as "workspace" | "home" | "s3")}
+									onchange={(event) => (saveTarget = event.currentTarget.value as "workspace" | "home")}
 								>
 									<option value="workspace">Active workspace</option>
 									<option value="home">Config library</option>
-									<option value="s3">S3 bucket</option>
 								</select>
 							</div>
 						</div>
 						<div class="control is-expanded">
-							<label class="label is-small" for="save-name">{saveTarget === "s3" ? (s3Settings.ok && s3Settings.settings.prefix.length > 0 ? "Object key (under prefix)" : "Object key") : "File name"}</label>
+							<label class="label is-small" for="save-name">File name</label>
 							<input id="save-name" class="input is-small" bind:value={saveName} />
 						</div>
 					</div>
@@ -542,51 +502,6 @@
 						<input id="save-overwrite" type="checkbox" class="mr-2" bind:checked={saveOverwrite} />
 						Overwrite if it exists
 					</label>
-					{#if saveTarget === "s3"}
-						{#if s3Settings.ok}
-							<p class="help mt-2">
-								Bucket <strong>{s3Settings.settings.bucket}</strong> at <code>{s3Settings.settings.endpoint}</code>.
-								{#if s3Settings.settings.prefix.length > 0}
-									Saved keys use the prefix <code>{s3Settings.settings.prefix}</code>.
-								{/if}
-								The config may contain API keys, so keep the bucket private unless a public config is intended.
-								The bucket must allow CORS from this page for PUT and HEAD, allow the headers the AWS
-								SDK sends (authorization, x-amz-*, amz-sdk-* and content-type), and expose the ETag response
-								header. EPF reads the object's ETag with HEAD before writing. That check is optimistic,
-								not atomic: an edit saved by someone else between the check and the write is not detected.
-							</p>
-							<div class="buttons mt-2 mb-0">
-								<button
-									type="button"
-									class="button is-small is-light"
-									onclick={() => void testS3()}
-									disabled={s3Testing || $busy}
-								>
-									{s3Testing ? "Testing…" : "Test connection"}
-								</button>
-							</div>
-							{#if s3TestMessage.length > 0}
-								<p class="help {s3TestError ? "is-danger" : "is-success"}">{s3TestMessage}</p>
-							{/if}
-						{:else}
-							<p class="help is-danger mt-2">{s3Settings.message}</p>
-							<a class="button is-small is-text" href={configHref("environment")}>
-								Open Environment settings
-							</a>
-						{/if}
-						{#if saveOverwrite}
-							<div class="mt-2">
-								<label class="checkbox is-size-7" for="save-force">
-									<input id="save-force" type="checkbox" class="mr-2" bind:checked={saveForce} />
-									Ignore the ETag check (force overwrite)
-								</label>
-								<p class="help is-danger">
-									This can overwrite an edit another person saved after your last read. Use it only after
-									checking the remote file.
-								</p>
-							</div>
-						{/if}
-					{/if}
 					{#if saveTarget === "home"}
 						<label class="checkbox is-size-7" for="save-default">
 							<input id="save-default" type="checkbox" class="mr-2" bind:checked={saveMakeDefault} />
