@@ -73,11 +73,17 @@ async function fetchConfigText(url: string): Promise<{ contents: string; etag?: 
     try {
         let response: Response;
         try {
-            // Use the normal HTTP cache: the browser and a CDN handle
-            // Cache-Control / ETag revalidation better than a cache buster.
+            // A remote config is live: revalidate on every read instead of
+            // accepting a response the host marked fresh (a max-age of a few
+            // minutes otherwise keeps showing the old text after an edit). The
+            // browser still stores the response, so an unchanged file costs a
+            // 304. The cache option is browser-side; a manual Cache-Control
+            // header would be a non-safelisted header and force a CORS
+            // preflight that buckets and CDNs do not answer.
             response = await fetch(url, {
                 redirect: "follow",
                 signal: controller.signal,
+                cache: "no-cache",
                 headers: { Accept: "application/toml, text/plain, */*" },
             });
         } catch (error) {

@@ -76,8 +76,10 @@ workspace check comes before a durable home library (`Platform.homeDir`), whose 
 `src/util/config-schema.ts`; `CURRENT_CONFIG_VERSION` and the registry in `src/util/config-migrations.ts` are shared by the
 CLI `migrate` command and the browser editor. Env-var names live in `src/util/env-vars.ts` (the web UI renders that registry).
 
-Remote URL configs are treated as live. `loadRawConfig` leaves caching to the browser/CDN (normal HTTP cache semantics), and
-`WebEPF.runWorkflows()` re-fetches before each run. A failed refresh keeps the last loaded config and surfaces
+Remote URL configs are treated as live. `loadRawConfig` revalidates on every read (`fetch(..., { cache: "no-cache" })`, never a
+manual `Cache-Control` header, which would force a CORS preflight), so a browser's cached copy is checked with the host instead
+of being reused until its `max-age` expires; only a CDN with its own long TTL can still answer stale. `WebEPF.runWorkflows()`
+re-fetches before each run. A failed refresh keeps the last loaded config and surfaces
 `RemoteConfigStatus` (last fetch, last change, error) to the Config panel; opening the Config tab also refreshes. The engine's
 `applyConfig()` updates a same-source config without replacing the `Engine` (results and listeners survive), and `reload` emits
 `config-reloaded` so the host's text cache stays in step.

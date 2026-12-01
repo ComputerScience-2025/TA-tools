@@ -768,6 +768,21 @@ describe("remote config freshness", () => {
         expect(remote.getConfig()?.analysis_workflows[0]?.slug).toBe("repo_analysis");
     });
 
+    test("revalidates the config URL instead of accepting a cached response", async () => {
+        const remote = await createUrlConfigEpf();
+        remoteConfigText = remoteConfigVariant("fresh_analysis");
+
+        await remote.getConfigText({ refresh: true });
+
+        const configRequests = requestLog.filter(
+            (entry) => entry.url === "https://configs.test/epf.toml",
+        );
+        expect(configRequests.length).toBeGreaterThan(0);
+        for (const entry of configRequests) {
+            expect(entry.init?.cache).toBe("no-cache");
+        }
+    });
+
     test("getConfigText refresh returns the changed remote text", async () => {
         const remote = await createUrlConfigEpf();
         remoteConfigText = remoteConfigVariant("fresh_analysis");
