@@ -32,6 +32,7 @@ import {
 	createValueForDescriptor,
 	findDescriptor
 } from "$epf/util/config-form-schema.ts";
+import { replaceConfigValueMatches } from "$epf/util/config-search.ts";
 import { CURRENT_CONFIG_VERSION } from "$epf/util/config-schema.ts";
 import { detectConfigVersion, migrationSteps } from "$epf/util/config-migrations.ts";
 import { hashText } from "$epf/util/editor-draft.ts";
@@ -44,6 +45,7 @@ import type {
 	ConfigFieldDescriptor,
 	ConfigFormDescriptorResult
 } from "$epf/util/config-form-schema.ts";
+import type { ConfigReplaceResult, ConfigValueMatch } from "$epf/util/config-search.ts";
 import type { ConfigIssue, ConfigSource, ConfigValidation } from "$epf/util/config-loader.ts";
 import type { MigrationStep } from "$epf/util/config-migrations.ts";
 import type { EditorDraft } from "$epf/util/editor-draft.ts";
@@ -575,6 +577,23 @@ export class ConfigEditor {
 		}
 		deleteAtPath(this.raw, path);
 		this.changed();
+	}
+
+	/**
+	 * Apply search/replace matches in one step.
+	 *
+	 * All replacements share a single revision, validation pass and draft
+	 * autosave. Matches whose value changed since the search are skipped.
+	 */
+	applyValueMatches(matches: readonly ConfigValueMatch[], replacement: string): ConfigReplaceResult {
+		if (this.readOnly) {
+			return { occurrences: 0, fields: 0 };
+		}
+		const result = replaceConfigValueMatches(this.raw, matches, replacement);
+		if (result.occurrences > 0) {
+			this.changed();
+		}
+		return result;
 	}
 
 	addArrayItem(path: ConfigPath, descriptor: ConfigFieldDescriptor): void {

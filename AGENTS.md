@@ -154,6 +154,10 @@ Browser EPF integration:
   library (with its S3 upload action); workspace files are opened and renamed from the Source tab and the Editor, and the active
   workspace is shown in the global EPF header (`apps/epf/EpfStatus.svelte`) on every tab. Editing operations live in
   `util/config-object.ts`; keep them pure and cover them with `bun test` in `even-playingfield`.
+- The Editor has a find/replace bar over the rendered string values (`Ctrl/Cmd+F`, `Ctrl+H` or `Cmd+Alt+F`). Matching and
+  replacement are pure (`util/config-search.ts`, descriptor-driven so hidden/unknown/unsupported values are skipped);
+  `src/lib/epf/config-search.svelte.ts` owns the bar state and `apps/epf/config/editor/ConfigFindBar.svelte` the UI. It only
+  searches parsed values, not TOML source, and it never touches entry names.
 - The library is `/epf/home/<name>.toml`, outside `/epf/workspaces`, so quota/TTL cleanup never removes it. A workspace with no
   config falls back to the selected library default (or `epf.toml`/a single file). `WebEPF.saveConfigToPath()` is the
   path-explicit save the editor uses; do not save through the engine's current source when the editor is on a different file.

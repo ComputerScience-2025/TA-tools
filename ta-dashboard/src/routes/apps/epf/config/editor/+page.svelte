@@ -5,10 +5,12 @@
 	import { isWithinPath } from "$epf/platform/path.ts";
 
 	import ConfigNode from "../ConfigNode.svelte";
+	import ConfigFindBar from "./ConfigFindBar.svelte";
 	import { configEditor } from "$lib/epf/config-editor.svelte.ts";
+	import { configSearch } from "$lib/epf/config-search.svelte.ts";
+	import { revealConfigField } from "$lib/epf/config-reveal.ts";
 	import {
 		downloadTextFile,
-		pathKey,
 		sourceDisplayLabel,
 		sourceFileName,
 		sourceKey
@@ -326,26 +328,7 @@
 	};
 
 	const focusIssue = (issue: ConfigIssue): void => {
-		const id = `config-field-${pathKey(issue.path)}`;
-		const element = document.getElementById(id);
-		if (element === null) {
-			return;
-		}
-		let details = element.closest("details");
-		while (details !== null) {
-			details.open = true;
-			details = details.parentElement?.closest("details") ?? null;
-		}
-		element.scrollIntoView({ block: "center" });
-		// A Markdown field keeps its textarea unfocusable while idle (so the
-		// highlighted mirror is the only searchable copy); focus the field, which
-		// reveals the editor and hands it the caret.
-		const field = element.closest(".md-field");
-		if (field instanceof HTMLElement && field.tabIndex >= 0) {
-			field.focus();
-			return;
-		}
-		(element as HTMLElement).focus?.();
+		revealConfigField(issue.path, { focus: true });
 	};
 </script>
 
@@ -467,6 +450,16 @@
 				<button type="button" class="button is-small" onclick={openRename} disabled={$busy || !canWrite || configEditor.readOnly || configEditor.source?.kind !== "path" || configEditor.dirty}>Rename</button>
 				<button type="button" class="button is-small" onclick={exportToml}>Export .toml</button>
 				<button type="button" class="button is-small" onclick={() => void copyToml()}>Copy TOML</button>
+				{#if configEditor.mode === "form"}
+					<button
+						type="button"
+						class="button is-small"
+						onclick={() => configSearch.openFind(false)}
+						disabled={configEditor.readOnly}
+						title="Find in the config (Ctrl+F / Cmd+F)"
+						aria-keyshortcuts="Control+F Meta+F"
+					>Find</button>
+				{/if}
 				<button type="button" class="button is-small is-light" onclick={discard} disabled={!configEditor.dirty && configEditor.pendingMigration === null}>Discard</button>
 			</div>
 			<div class="has-text-right">
@@ -582,6 +575,10 @@
 				<button type="button" class={"button is-small" + (configEditor.mode === "form" ? " is-primary" : "")} onclick={() => (configEditor.mode = "form")}>Form</button>
 				<button type="button" class={"button is-small" + (configEditor.mode === "preview" ? " is-primary" : "")} onclick={() => (configEditor.mode = "preview")}>TOML preview</button>
 			</div>
+		{/if}
+
+		{#if configEditor.mode === "form" && !configEditor.readOnly}
+			<ConfigFindBar />
 		{/if}
 
 		{#if configEditor.mode === "preview" || configEditor.readOnly}
