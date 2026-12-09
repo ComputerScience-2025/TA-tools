@@ -1,12 +1,20 @@
 <?xml version="1.0" encoding="utf-8" ?>
+<!-- Coverage scope (see scripts/csharp-setup-project.ps1 for classification):
+     only the generated SourceProject (library) assembly is measured; the
+     driver entry file and all test code are out of scope. The assembly and
+     file exclusions below are belt-and-braces on top of the setup script's
+     source/test split (case variants included because glob matching is
+     case-sensitive on the Linux CI runners). The authoritative scope filter
+     is the SourceProject package selection in csharp-check-coverage.ps1,
+     which recomputes totals from the Cobertura XML integers. -->
 <RunSettings>
   <DataCollectionRunSettings>
     <DataCollectors>
       <DataCollector friendlyName="XPlat Code Coverage">
         <Configuration>
           <Format>cobertura</Format>
-          <Exclude>[*Test*]*,[*.Tests]*</Exclude>
-          <ExcludeByFile>**/*Test.cs,**/MSTestSettings.cs</ExcludeByFile>
+          <Exclude>[*Test*]*,[*test*]*,[*.Tests]*,[*.tests]*</Exclude>
+          <ExcludeByFile>**/*Test.cs,**/*Tests.cs,**/*Test*.cs,**/*test*.cs,**/MSTestSettings.cs</ExcludeByFile>
           <IncludeDirectory>../../</IncludeDirectory>
         </Configuration>
       </DataCollector>

@@ -1,4 +1,12 @@
 # PowerShell Script for Generating Coverage Report
+#
+# ReportGenerator output (HTML/TextSummary/badges in coverage-report/) is for
+# humans and artifacts only. Pass/fail and every percentage in the PR comment
+# come from csharp-check-coverage.ps1 and coverage-output/coverage-summary.txt
+# (computed from the Cobertura XML integers) - never parse Summary.txt here:
+# its percentage is rounded differently, and its file name differs from the
+# check script's summary only by case, so the two collide on case-insensitive
+# filesystems (Windows/macOS development machines).
 
 $ErrorActionPreference = "Stop"
 

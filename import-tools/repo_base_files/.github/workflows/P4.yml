@@ -1,3 +1,28 @@
+# P4 coverage workflow - requirements and assumptions
+# Full detail lives in the headers of .github/workflows/scripts/*.ps1 (keep in sync).
+#
+# Requirements:
+# - Metric: 100% exact line coverage of the submitted library classes only.
+#   The assignment driver (e.g. P4.cs) and test files are out of scope.
+# - Tests must use a real framework (NUnit, MSTest or xUnit). Hand-rolled test
+#   helpers are never executed by a test runner and count as failure, not pass.
+# - Reporting mode: this job never blocks a PR (continue-on-error below); the
+#   exit code drives the comment headline (pass / tests failed / no framework
+#   tests / coverage below 100%) and must stay truthful.
+#
+# Parity target (Rider): students developed in JetBrains Rider, whose coverage
+# is dotCover in the default Debug configuration. CI therefore builds Debug
+# with Coverlet. Accepted difference: percentages and line counts differ
+# (Rider/dotCover counts statements, Coverlet counts lines); Coverlet may
+# report 100% where dotCover does not. Not accepted: Coverlet flagging a line,
+# function, or reported branch that dotCover reports covered - every miss
+# this workflow pinpoints must also be a miss in Rider. Validated locally
+# against dotCover CLI 2025.1.2 (see csharp-run-coverage.ps1).
+#
+# Assumptions: projects are reconstructed from flat Canvas files (.NET 8,
+# framework versions pinned in workflows/templates), so the student's original
+# .csproj topology is not recoverable; scope is enforced by package/file
+# classification in csharp-setup-project.ps1 instead.
 name: C# Unit Test Coverage Report (P4)
 
 on:
@@ -86,11 +111,42 @@ jobs:
         # summary; a missing summary means the build or test host failed.
         $noFrameworkTests = (Test-Path "coverage-output/test-summary.txt") -and ($totalTests -eq 0)
         
+        # Exact coverage figures: prefer the machine-readable summary written by
+        # csharp-check-coverage.ps1 (computed from the XML line integers); fall
+        # back to the XML integers directly. Never re-parse a human-readable
+        # report percentage, whose rounding differs from the decision value.
+        $coverageStats = @{}
+        if (Test-Path "coverage-output/coverage-summary.txt") {
+          foreach ($line in Get-Content "coverage-output/coverage-summary.txt") {
+            if ($line -match "^(\w+)=(.+)$") { $coverageStats[$Matches[1]] = $Matches[2].Trim() }
+          }
+        }
+        $covLinesCovered = $null
+        $covLinesValid = $null
+        $lineCoveragePct = $null
+        if ($coverageStats.LinesValid -and ([int]$coverageStats.LinesValid -gt 0)) {
+          $covLinesCovered = [int]$coverageStats.LinesCovered
+          $covLinesValid = [int]$coverageStats.LinesValid
+          $lineCoveragePct = [math]::Round(($covLinesCovered * 100.0) / $covLinesValid, 2)
+        } elseif (Test-Path "coverage-output/coverage.cobertura.xml") {
+          try {
+            [xml]$coverageXmlForStats = Get-Content "coverage-output/coverage.cobertura.xml"
+            $covLinesCovered = [int]$coverageXmlForStats.coverage.'lines-covered'
+            $covLinesValid = [int]$coverageXmlForStats.coverage.'lines-valid'
+            if ($covLinesValid -gt 0) { $lineCoveragePct = [math]::Round(($covLinesCovered * 100.0) / $covLinesValid, 2) }
+          } catch {
+            Write-Host "Warning: Could not read coverage totals: $_" -ForegroundColor Yellow
+          }
+        }
+        $lineCoveragePctText = if ($null -ne $lineCoveragePct) { $lineCoveragePct.ToString([System.Globalization.CultureInfo]::InvariantCulture) } else { "" }
+        
         if ($noFrameworkTests) {
           $comment += "### ❌ No Framework Tests Discovered`n`n"
           $comment += "The submitted test files do not use NUnit, MSTest or xUnit. Hand-rolled test classes and helper methods are compiled but never executed, so the testing requirement is not met.`n`n"
         } elseif ($failedTests -gt 0) {
           $comment += "### ❌ Some Tests Failed`n`n"
+        } elseif ($totalTests -gt 0 -and $exitCode -ne "0") {
+          $comment += "### ⚠️ All Tests Passed, Coverage Below 100%`n`n"
         } elseif ($exitCode -eq "0") {
           $comment += "### ✅ All Tests Passed`n`n"
         } else {
@@ -120,11 +176,18 @@ jobs:
           $comment += "</details>`n`n"
         }
         
-        # Add overall coverage summary
-        if (Test-Path "coverage-report/Summary.txt") {
+        # Add overall coverage summary. Prefer the exact summary written by
+        # csharp-check-coverage.ps1; fall back to ReportGenerator's Summary.txt.
+        $embeddedSummary = $null
+        if (Test-Path "coverage-report/coverage-summary.txt") {
+          $embeddedSummary = Get-Content "coverage-report/coverage-summary.txt" -Raw
+        } elseif (Test-Path "coverage-report/Summary.txt") {
+          $embeddedSummary = Get-Content "coverage-report/Summary.txt" -Raw
+        }
+        if ($null -ne $embeddedSummary) {
           $comment += "### 📊 Coverage Summary`n`n"
           $comment += '```text' + "`n"
-          $comment += Get-Content "coverage-report/Summary.txt" -Raw
+          $comment += $embeddedSummary
           $comment += '```' + "`n`n"
         }
 
@@ -138,41 +201,51 @@ jobs:
           $comment += "</details>`n`n"
         }
         
-        # Add uncovered lines information
+        # Add uncovered lines information. Lines are de-duplicated by
+        # file+number across all classes (compiler-generated classes can repeat
+        # a source line); a line is uncovered only if no entry for it was hit.
         if (Test-Path "coverage-output/coverage.cobertura.xml") {
           try {
             [xml]$coverageXml = Get-Content "coverage-output/coverage.cobertura.xml"
-            $uncoveredLines = @()
+            $allPkgs = @($coverageXml.coverage.packages.package | Where-Object { $null -ne $_ })
+            $srcPkgs = @($allPkgs | Where-Object { $_.name -eq 'SourceProject' })
+            $selPkgs = if ($srcPkgs.Count -gt 0) { $srcPkgs } else { $allPkgs }
             
-            foreach ($pkg in $coverageXml.coverage.packages.package) {
-              foreach ($class in $pkg.classes.class) {
-                $fileName = $class.filename
-                $className = $class.name
-                
-                foreach ($line in $class.lines.line) {
-                  if ([int]$line.hits -eq 0) {
-                    $uncoveredLines += [PSCustomObject]@{
-                      File = $fileName
-                      Class = $className
-                      LineNumber = $line.number
-                    }
+            $lineHitMap = @{}
+            foreach ($pkg in $selPkgs) {
+              if ($null -eq $pkg.classes) { continue }
+              foreach ($class in @($pkg.classes.class | Where-Object { $null -ne $_ })) {
+                if ($null -eq $class.lines -or $null -eq $class.lines.line) { continue }
+                foreach ($line in @($class.lines.line | Where-Object { $null -ne $_ })) {
+                  $mapKey = "$($class.filename)|$([int]$line.number)"
+                  if ([int]$line.hits -gt 0) {
+                    $lineHitMap[$mapKey] = $true
+                  } elseif (-not $lineHitMap.ContainsKey($mapKey)) {
+                    $lineHitMap[$mapKey] = $false
                   }
                 }
               }
             }
             
-            if ($uncoveredLines.Count -gt 0) {
-              $comment += "### ⚠️ Uncovered Lines ($($uncoveredLines.Count) lines)`n`n"
+            $uncoveredByFile = @{}
+            foreach ($mapKey in $lineHitMap.Keys) {
+              if ($lineHitMap[$mapKey]) { continue }
+              $parts = $mapKey -split '\|'
+              $baseName = (($parts[0] -replace '\\', '/') -split '/')[-1]
+              if (-not $uncoveredByFile.ContainsKey($baseName)) { $uncoveredByFile[$baseName] = @() }
+              $uncoveredByFile[$baseName] += [int]$parts[1]
+            }
+            $uncoveredCount = 0
+            foreach ($arr in $uncoveredByFile.Values) { $uncoveredCount += $arr.Count }
+            
+            if ($uncoveredCount -gt 0) {
+              $comment += "### ⚠️ Uncovered Lines ($uncoveredCount lines)`n`n"
               $comment += "<details>`n"
               $comment += "<summary>Click to see uncovered lines</summary>`n`n"
               
-              # Group by file
-              $byFile = $uncoveredLines | Group-Object -Property File
-              
-              foreach ($fileGroup in $byFile) {
-                $relPath = $fileGroup.Name -replace '.*/(P\d+/)', '$1'
-                $comment += "**``$relPath``**`n"
-                $lines = ($fileGroup.Group | ForEach-Object { $_.LineNumber }) | Sort-Object
+              foreach ($fileName in ($uncoveredByFile.Keys | Sort-Object)) {
+                $comment += "**``$fileName``**`n"
+                $lines = @($uncoveredByFile[$fileName] | Sort-Object -Unique)
                 
                 # Group consecutive lines into ranges
                 $ranges = @()
@@ -234,38 +307,24 @@ jobs:
             $comment += "- Tests crashed or threw unhandled exceptions`n"
             $comment += "- Test host process terminated abnormally`n"
             $comment += "- Build failures preventing test execution`n`n"
-          } elseif (-not (Test-Path "coverage-report/Summary.txt")) {
+          } elseif (-not (Test-Path "coverage-report/Summary.txt") -and -not (Test-Path "coverage-report/coverage-summary.txt")) {
             $comment += "**❌ Coverage report generation failed**`n`n"
             $comment += "Possible causes:`n"
             $comment += "- ReportGenerator tool issue`n"
             $comment += "- Invalid coverage data format`n`n"
           } else {
-            # Coverage was generated, check for specific issues
+            # Coverage was generated, check for specific issues. Percentages come
+            # from the machine summary / XML integers parsed above, never from a
+            # human-readable report whose rounding can differ from the decision.
             $hasFailed = $testSummary.Failed -and ([int]$testSummary.Failed -gt 0)
-            $coverageData = Get-Content "coverage-report/Summary.txt" -Raw
             
-            if ($coverageData -match "Line coverage: ([\d.]+)%") {
-              $lineCoverage = [double]$Matches[1]
-              if ($lineCoverage -lt 99.0) {
-                $comment += "**⚠️ Coverage Below Threshold**`n`n"
-                $comment += "| Metric | Value |`n"
-                $comment += "|--------|-------|`n"
-                $comment += "| Required | ≥99.0% |`n"
-                $comment += "| Achieved | $lineCoverage% |`n"
-                $comment += "| Gap | $([math]::Round(99.0 - $lineCoverage, 2))% |`n`n"
-              }
-            } elseif ($coverageData -match "Coverage: ([\d.]+)%") {
-              # The check-coverage script rewrites Summary.txt on case-insensitive
-              # file systems, so also accept its "### Coverage: NN%" heading.
-              $lineCoverage = [double]$Matches[1]
-              if ($lineCoverage -lt 99.0) {
-                $comment += "**⚠️ Coverage Below Threshold**`n`n"
-                $comment += "| Metric | Value |`n"
-                $comment += "|--------|-------|`n"
-                $comment += "| Required | ≥99.0% |`n"
-                $comment += "| Achieved | $lineCoverage% |`n"
-                $comment += "| Gap | $([math]::Round(99.0 - $lineCoverage, 2))% |`n`n"
-              }
+            if ($null -ne $lineCoveragePct -and $lineCoveragePct -lt 100.0) {
+              $comment += "**⚠️ Coverage Below Threshold**`n`n"
+              $comment += "| Metric | Value |`n"
+              $comment += "|--------|-------|`n"
+              $comment += "| Required | 100% |`n"
+              $comment += "| Achieved | $lineCoveragePctText% |`n"
+              $comment += "| Gap | $([math]::Round(100.0 - $lineCoveragePct, 2))% |`n`n"
             }
             
             if ($hasFailed) {

@@ -1,5 +1,19 @@
 # C# Test Coverage Runner - PowerShell Only Version
 # Usage: .\csharp-test-local.ps1 [-DryRun] [-SourceDir <path>]
+#
+# Pipeline: setup projects -> restore -> build (Debug) -> tests with coverage
+# -> HTML/Text reports -> 100% line-coverage threshold check (see
+# csharp-check-coverage.ps1 for the metric definition).
+#
+# EXIT STATUS is the real verdict (CI's coverage step is continue-on-error, so
+# a non-zero exit reports without blocking the PR):
+# - 0 only when a framework was detected, >0 tests ran and passed, and line
+#   coverage over library classes is exactly 100%.
+# - Non-zero distinguishes: no framework / 0 tests discovered, test failures,
+#   no test results (host crashed), and coverage below 100%. A stage failure
+#   (setup/restore/build/report) exits immediately with that stage's code.
+# Never collapse these into success: hand-rolled test helpers that compile
+# but are never executed are a failing submission, not a passing one.
 
 param(
     [switch]$DryRun = $false,
@@ -80,7 +94,7 @@ Write-Host ""
 
 # Step 3: Build Project
 Write-Host "🔨 Step 3: Building project..." -ForegroundColor Cyan
-dotnet build "$testProjectPath" --configuration Release --no-restore
+dotnet build "$testProjectPath" --configuration Debug --no-restore
 if ($LASTEXITCODE -ne 0) {
     Write-Host "❌ Build failed" -ForegroundColor Red
     exit $LASTEXITCODE

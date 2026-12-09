@@ -1,6 +1,35 @@
 # PowerShell Script for Setting Up Separate Source and Test Projects
 # This script creates two projects: one for source code, one for tests
 # This separation allows proper code coverage instrumentation
+#
+# REQUIREMENTS encoded here (assignment policy):
+# - Coverage scope is the submitted library classes only. The assignment
+#   driver/demo entry point is excluded from both generated projects if ANY
+#   of these match (reason is logged per file): Program.cs or <SourceDir>.cs
+#   by name; driver-ish names (driver/main/demo/runner, *Driver, optional
+#   numeric suffix) unless the file contains test attributes; a static Main
+#   entry point of any return type; top-level statements (even when a helper
+#   type follows them); or no type/namespace declaration at all.
+# - Test files are classified content-first (framework attributes or a
+#   framework using directive), then by delimited/camelCase filename
+#   heuristics (test/tests/testing/unit-test segments, test-prefixed helpers).
+#   Ordinary words containing the letters (Contest, Latest, ...) are source.
+# - Tests MUST use NUnit, MSTest or xUnit. Hand-rolled test helpers compile
+#   but no runner executes them: framework-not-detected is recorded here and
+#   fails the pipeline in csharp-test-local.ps1 (0 tests discovered != pass).
+# - NUnit major version: classic assertions (Assert.True/False/AreEqual/...)
+#   were removed in NUnit 4, so their presence selects NUnit 3.14; APIs that
+#   only exist in NUnit 4 (ThrowsExactly, EnterMultipleScope) take precedence.
+#
+# ASSUMPTIONS:
+# - Students developed in JetBrains Rider (.NET 8, default Debug build) and
+#   submitted flat Canvas files, so the original .csproj/solution topology is
+#   lost. Projects are reconstructed: SourceProject (library) plus a
+#   TestProject from the pinned templates in workflows/templates.
+# - The source/test assembly split must not change visibility semantics of a
+#   single-project IDE build, hence InternalsVisibleTo("TestProject") below.
+# - Coverage runs use the Debug configuration (Rider's default) with portable
+#   PDBs pinned explicitly, so sequence points match a normal Debug build.
 
 param(
     [string]$TemplateDir = ".github\workflows\templates",
@@ -42,6 +71,15 @@ if ($SourceDir -ne ".") {
 }
 
 # Find all C# files (excluding generated files and obj/bin folders)
+$excludedDrivers = [System.Collections.Generic.List[object]]::new()
+
+# Leaf name of the source directory (e.g. "P4" from "P4" or "assignments/P4"),
+# used to recognise the assignment entry file whatever students named it.
+$sourceLeaf = ""
+if ($SourceDir -ne ".") {
+    $sourceLeaf = ($SourceDir -replace '\\', '/' -split '/')[-1]
+}
+
 $allFiles = Get-ChildItem -Path . -Filter "*.cs" -Recurse | 
     Where-Object { 
         $_.FullName -notmatch '\\obj\\' -and 
@@ -54,23 +92,83 @@ $allFiles = Get-ChildItem -Path . -Filter "*.cs" -Recurse |
     } |
     Where-Object {
         # Exclude the assignment driver/demo files, the same way an IDE build would
-        # treat them as the executable entry point rather than part of the library:
-        #  - Program.cs and the assignment entry file (e.g. P4.cs) by name
-        #  - any file declaring a Main method, whatever its return type
-        #  - files written as top-level statements (no type/namespace declaration)
+        # treat them as the executable entry point rather than part of the library.
+        # Any of these rules excludes the file, and the reason is logged:
+        #  - hard filenames: Program.cs and the assignment entry file (e.g. P4.cs)
+        #  - driver-ish filenames: driver/main/demo/runner, *Driver (case-insensitive,
+        #    optional numeric suffix such as Driver-1)
+        #  - any file declaring a Main entry point, whatever its return type
+        #  - files written as top-level statements (even if a helper type follows)
+        #  - files with no type or namespace declaration at all
         $content = Get-Content $_.FullName -Raw -ErrorAction SilentlyContinue
-        $driverNames = @("Program.cs", "$SourceDir.cs")
-        if ($driverNames -contains $_.Name) {
-            return $false
+        if ($null -eq $content) { $content = "" }
+        $reasons = [System.Collections.Generic.List[string]]::new()
+        $baseName = $_.Name -replace '\.cs$', ''
+        $normalizedBase = $baseName -replace '(-\d+|_\d+)$', ''
+        $hasTestAttributes = $content -match '\[(Test|TestMethod|TestClass|TestFixture|TestCase|TestCaseSource|Fact|Theory)\b'
+
+        if ($_.Name -eq "Program.cs" -or ($sourceLeaf -ne "" -and $baseName -eq $sourceLeaf)) {
+            $reasons.Add("driver filename")
         }
-        if ($content -match '\bstatic\b[^\r\n]*\bMain\s*\(') {
-            return $false
+        elseif (-not $hasTestAttributes -and $normalizedBase -match '^(program|driver|main|demo|runner)(\d+)?$') {
+            $reasons.Add("driver filename")
+        }
+        elseif (-not $hasTestAttributes -and $normalizedBase -match 'driver$') {
+            $reasons.Add("driver filename")
+        }
+
+        if ($content -match '(?s)\bstatic\s+(?:async\s+)?[\w<>\[\],?\s]*?\bMain\s*\(') {
+            $reasons.Add("Main entry point")
+        }
+
+        # Top-level statements: the first significant line (after comments, using
+        # directives and a file-scoped namespace) is not a type declaration.
+        $isTopLevel = $false
+        $inBlockComment = $false
+        foreach ($line in ($content -split "\r?\n")) {
+            $t = $line.Trim()
+            if ($inBlockComment) {
+                $endIndex = $t.IndexOf('*/')
+                if ($endIndex -lt 0) { continue }
+                $inBlockComment = $false
+                $t = $t.Substring($endIndex + 2).Trim()
+                if ($t -eq '') { continue }
+            }
+            if ($t.StartsWith('/*')) {
+                $endIndex = $t.IndexOf('*/', 2)
+                if ($endIndex -lt 0) {
+                    $inBlockComment = $true
+                    continue
+                }
+                $t = $t.Substring($endIndex + 2).Trim()
+                if ($t -eq '') { continue }
+            }
+            if ($t -eq '' -or $t.StartsWith('//') -or $t.StartsWith('#')) { continue }
+            if ($t -match '^using\b' -or $t -match '^global\s+using\b' -or $t -match '^namespace\s+[\w.]+\s*;' -or $t.StartsWith('[')) { continue }
+            $isTopLevel = $t -notmatch '^(public|private|protected|internal|sealed|abstract|static|partial|readonly|unsafe|file|class|interface|struct|enum|record|namespace)\b'
+            break
+        }
+        if ($isTopLevel) {
+            $reasons.Add("top-level statements")
         }
         if ($content -notmatch '\b(class|interface|struct|enum|record|namespace)\b') {
+            $reasons.Add("no type declaration")
+        }
+
+        if ($reasons.Count -gt 0) {
+            $excludedDrivers.Add([PSCustomObject]@{ Name = $_.Name; Reason = ($reasons -join "; ") })
             return $false
         }
         return $true
     }
+
+if ($excludedDrivers.Count -gt 0) {
+    Write-Host "Excluded driver/demo files (not compiled into the source or test projects):" -ForegroundColor Yellow
+    foreach ($excluded in $excludedDrivers) {
+        Write-Host "  - $($excluded.Name) ($($excluded.Reason))" -ForegroundColor Gray
+    }
+    Write-Host ""
+}
 
 if ($allFiles.Count -eq 0) {
     Write-Host "❌ Error: No C# files found in the repository" -ForegroundColor Red
@@ -78,16 +176,57 @@ if ($allFiles.Count -eq 0) {
     exit 1
 }
 
-# Separate source files from test files
-# Match files containing "Test" before .cs extension (e.g., Test.cs, Test1.cs, NumPatternTest.cs, etc.)
-$testFiles = $allFiles | Where-Object { $_.Name -match 'Test.*\.cs$' -or $_.Name -eq 'MSTestSettings.cs' }
-$sourceFiles = $allFiles | Where-Object { $_.Name -notmatch 'Test.*\.cs$' -and $_.Name -ne 'MSTestSettings.cs' }
+# Separate source files from test files.
+# 1) Content wins: a file containing framework test attributes (or a framework
+#    using directive) is a test file whatever it is named.
+# 2) Filename heuristics for hand-rolled helpers that have no framework: the
+#    word test/tests/testing/unit-test as a delimited segment (start of name,
+#    after _ - . or a camelCase boundary), a test(s) suffix, or test-prefixed
+#    helper names such as TestSupport. Ordinary English words that merely
+#    contain the letters (Contest, Latest, ...) are explicitly not tests.
+$falsePositiveTestNames = @("contest", "latest", "attest", "protest", "greatest", "testament", "testes", "testicle", "testicles")
+$testFiles = @()
+$sourceFiles = @()
+$classificationReasons = @{}
+
+foreach ($file in $allFiles) {
+    $content = Get-Content $file.FullName -Raw -ErrorAction SilentlyContinue
+    if ($null -eq $content) { $content = "" }
+    $baseName = $file.Name -replace '\.cs$', ''
+    $reason = $null
+
+    if ($file.Name -eq 'MSTestSettings.cs') {
+        $reason = "MSTestSettings"
+    }
+    elseif ($content -match '\[(Test|TestMethod|TestClass|TestFixture|TestCase|TestCaseSource|Fact|Theory)\b' -or
+            $content -match 'using\s+(NUnit\.Framework|Xunit|Microsoft\.VisualStudio\.TestTools\.UnitTesting)\b' -or
+            $content -match 'global\s+using\s+(NUnit\.Framework|Xunit|Microsoft\.VisualStudio\.TestTools\.UnitTesting)\b') {
+        $reason = "test framework content"
+    }
+    elseif ($falsePositiveTestNames -contains $baseName.ToLowerInvariant()) {
+        $reason = $null
+    }
+    elseif ($baseName -match '(?i)^test' -or
+            $baseName -match '(?i)(^|[_.\-])test(ing|s)?($|[_.\-0-9])' -or
+            $baseName -match '(?i)unittests?' -or
+            $baseName -match '(?i)tests?$' -or
+            $baseName -cmatch '[a-z0-9]Test') {
+        $reason = "test filename"
+    }
+
+    if ($null -ne $reason) {
+        $testFiles += $file
+        $classificationReasons[$file.Name] = $reason
+    } else {
+        $sourceFiles += $file
+    }
+}
 
 Write-Host "Found $($sourceFiles.Count) source files:" -ForegroundColor Green
 $sourceFiles | ForEach-Object { Write-Host "  - $($_.Name)" -ForegroundColor Gray }
 Write-Host ""
 Write-Host "Found $($testFiles.Count) test files:" -ForegroundColor Green
-$testFiles | ForEach-Object { Write-Host "  - $($_.Name)" -ForegroundColor Gray }
+foreach ($testFile in $testFiles) { Write-Host "  - $($testFile.Name) [$($classificationReasons[$testFile.Name])]" -ForegroundColor Gray }
 Write-Host ""
 
 # Detect test framework by examining test files
@@ -140,6 +279,9 @@ if ([string]::IsNullOrEmpty($testFramework)) {
     # which no test runner can discover. Compile them as MSTest so real build
     # errors still surface, then fail the run once the test step finds no tests.
     Write-Host "❌ No testing framework detected in the submitted test files" -ForegroundColor Red
+    if ($testFiles.Count -eq 0) {
+        Write-Host "   No test files were found at all." -ForegroundColor Yellow
+    }
     Write-Host "   Test files must use NUnit, MSTest or xUnit; hand-rolled test helpers are not run." -ForegroundColor Yellow
     $testFramework = "MSTest"
     $frameworkDetected = $false
@@ -176,6 +318,9 @@ Write-Host ""
 
 # Create source project (class library)
 Write-Host "Creating source project..." -ForegroundColor Yellow
+# DebugType/DebugSymbols are pinned explicitly: coverage line attribution
+# depends on the PDB sequence points, and the coverage runs use the Debug
+# configuration (matching Rider's default build) for the most detailed PDBs.
 $sourceProjectContent = @"
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
@@ -183,6 +328,8 @@ $sourceProjectContent = @"
         <RootNamespace>SourceProject</RootNamespace>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
+        <DebugType>portable</DebugType>
+        <DebugSymbols>true</DebugSymbols>
     </PropertyGroup>
 </Project>
 "@

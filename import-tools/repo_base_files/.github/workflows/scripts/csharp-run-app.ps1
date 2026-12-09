@@ -2,6 +2,12 @@
 # Builds every C# source file in the assignment directory as a console app and runs its entry point.
 # Unit tests are not required for this assignment, so leftover test files are skipped.
 # Usage: .\csharp-run-app.ps1 [-SourceDir <path>] [-Configuration <name>]
+#
+# Scope note: this runner is for driver-style assignments (e.g. P2) and runs
+# the student's entry point as an application (Release by default). It is NOT
+# the coverage pipeline: P4 coverage uses csharp-test-local.ps1 in Debug for
+# Rider parity (see csharp-run-coverage.ps1). Do not reuse this script's
+# configuration or file classification for coverage decisions.
 
 param(
     [string]$SourceDir = ".",
