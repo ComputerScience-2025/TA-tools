@@ -112,6 +112,15 @@ Commands (run in `ta-dashboard/`):
 - `bun test` — unit tests for the pure helpers (routes, config sub-routes, shared-config hash, draft policy)
 - `bun run preview` — preview production build
 
+Build & deployment:
+- `svelte.config.js` uses adapter-auto, but `@sveltejs/adapter-vercel` (the `@5` line for SvelteKit 2; `@6`/`@7` target newer
+  Kit majors) is a pre-installed devDependency so adapter-auto resolves it instead of `bun add`-installing `@5` unpinned at
+  build time on Vercel. The `overrides` entry in `package.json` pins `@vercel/nft` to 1.x: the 0.30.x tracer that
+  adapter-vercel@5 depends on crashes (`Cannot read properties of undefined (reading 'shadowDepth')`, vercel/nft#543) when
+  tracing `@ai-sdk/provider-utils`' `module.createRequire(...)` + `require("undici")` in its ESM entry; fixed in nft 1.2.0.
+  Do not remove either pin. Verify the Vercel path with `VERCEL=1 bun run build` under WSL/Linux — on Windows hosts
+  adapter-auto's resolved adapter path is not a valid ESM URL, so the simulation fails before adapting.
+
 SvelteKit conventions:
 - Svelte 5 **Runes API** only: `$state()`, `$derived()`, `$effect()`, `$props()`, `{@render children?.()}`. Never use `export let`, `$:`, `on:click`.
 - Use `$lib/` alias for imports from `src/lib/` (never cross `src/lib` with relative paths).

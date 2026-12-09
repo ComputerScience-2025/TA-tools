@@ -7,9 +7,11 @@ const config = {
 	// for more information about preprocessors
 	preprocess: vitePreprocess(),
 	kit: {
-		// adapter-auto only supports some environments, see https://svelte.dev/docs/kit/adapter-auto for a list.
-		// If your environment is not supported, or you settled on a specific environment, switch out the adapter.
-		// See https://svelte.dev/docs/kit/adapters for more information about adapters.
+		// adapter-auto resolves the pre-installed `@sveltejs/adapter-vercel` (`@5` line for
+		// SvelteKit 2, in devDependencies) on Vercel instead of `bun add`-installing it
+		// unpinned at build time, and the `@vercel/nft` override in package.json pins the
+		// fixed 1.x tracer it depends on. Do not remove either — see AGENTS.md
+		// (Build & deployment).
 		adapter: adapter(),
 		alias: {
 			// EPF core + its browser platform live in the sibling package. The core is
