@@ -1,0 +1,26 @@
+name: C++ based assignment (P1)
+
+on:
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  build-and-test-P1:
+    runs-on: ubuntu-latest
+    if: ${{ contains(github.event.pull_request.title, 'P1') }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: List Directory
+        working-directory: P1/
+        run: ls
+      - name: Build
+        working-directory: P1/
+        run: g++ -g -O0 -std=c++23 -o P1 *.cpp *.h
+      - name: Run
+        working-directory: P1/
+        run: ./P1
+      - name: Install Valgrind
+        run: sudo apt-get install -y valgrind
+      - name: Memory Check
+        working-directory: P1/
+        run: valgrind --leak-check=full ./P1

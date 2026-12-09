@@ -1,0 +1,395 @@
+name: C# Unit Test Coverage Report (P4)
+
+on:
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+    inputs:
+      source_directory:
+        description: 'Source code directory (relative to repo root)'
+        required: false
+        default: 'P4'
+        type: string
+  
+permissions:
+  contents: read
+  pull-requests: write
+  checks: write
+
+env:
+  # For workflow_dispatch, use the input; for pull_request, default to P4 directory
+  SOURCE_DIR: ${{ github.event.inputs.source_directory || 'P4' }}
+
+jobs:
+  test-csharp-coverage:
+    runs-on: ubuntu-latest
+    # Only run this workflow if PR title contains 'P4'
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.title, 'P4') }}
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v5
+    
+    - name: Setup .NET 8
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '8.0.x'
+    
+    - name: Run full test suite with coverage
+      id: coverage
+      timeout-minutes: 10
+      continue-on-error: true
+      shell: pwsh
+      run: |
+        Write-Host "Starting C# test coverage workflow..."
+        Write-Host "Source directory: $env:SOURCE_DIR"
+        
+        # Run the complete test suite
+        .\.github\workflows\scripts\csharp-test-local.ps1 -SourceDir "$env:SOURCE_DIR"
+        
+        # Capture exit code
+        $exitCode = $LASTEXITCODE
+        echo "exit_code=$exitCode" >> $env:GITHUB_OUTPUT
+        
+        # Exit with the actual code (but job continues due to continue-on-error)
+        exit $exitCode
+    
+    - name: Generate PR comment content
+      if: always()
+      id: comment
+      shell: pwsh
+      run: |
+        $commentFile = "pr-comment.md"
+        
+        # Start building the comment (proper markdown without leading spaces)
+        $comment = "## 📊 C# Test Coverage Report`n`n"
+        
+        # Add test execution status
+        $exitCode = "${{ steps.coverage.outputs.exit_code }}"
+        
+        # Parse test summary if available
+        $testSummary = @{}
+        if (Test-Path "coverage-output/test-summary.txt") {
+          $summaryLines = Get-Content "coverage-output/test-summary.txt"
+          foreach ($line in $summaryLines) {
+            if ($line -match "^(\w+):\s*(\d+)") {
+              $testSummary[$Matches[1]] = $Matches[2]
+            }
+          }
+        }
+        
+        $totalTests = 0
+        $failedTests = 0
+        if ($testSummary.Total) { $totalTests = [int]$testSummary.Total }
+        if ($testSummary.Failed) { $failedTests = [int]$testSummary.Failed }
+        # Only call it "no framework tests" when the test run itself produced a
+        # summary; a missing summary means the build or test host failed.
+        $noFrameworkTests = (Test-Path "coverage-output/test-summary.txt") -and ($totalTests -eq 0)
+        
+        if ($noFrameworkTests) {
+          $comment += "### ❌ No Framework Tests Discovered`n`n"
+          $comment += "The submitted test files do not use NUnit, MSTest or xUnit. Hand-rolled test classes and helper methods are compiled but never executed, so the testing requirement is not met.`n`n"
+        } elseif ($failedTests -gt 0) {
+          $comment += "### ❌ Some Tests Failed`n`n"
+        } elseif ($exitCode -eq "0") {
+          $comment += "### ✅ All Tests Passed`n`n"
+        } else {
+          $comment += "### ⚠️ Tests Completed with Issues`n`n"
+        }
+        
+        # Add test results summary
+        if ($testSummary.Count -gt 0) {
+          $comment += "**Test Results:**`n`n"
+          $comment += "| Status | Count |`n"
+          $comment += "|--------|-------|`n"
+          if ($testSummary.Total) { $comment += "| Total | $($testSummary.Total) |`n" }
+          if ($testSummary.Passed) { $comment += "| ✅ Passed | $($testSummary.Passed) |`n" }
+          if ($testSummary.Failed) { $comment += "| ❌ Failed | $($testSummary.Failed) |`n" }
+          if ($testSummary.Skipped) { $comment += "| ⏭️ Skipped | $($testSummary.Skipped) |`n" }
+          $comment += "`n"
+        }
+        
+        # Add failed test details if any
+        if (Test-Path "coverage-output/failed-tests.txt") {
+          $failedTests = Get-Content "coverage-output/failed-tests.txt" -Raw
+          $comment += "<details>`n"
+          $comment += "<summary>❌ Failed Test Details (click to expand)</summary>`n`n"
+          $comment += '```text' + "`n"
+          $comment += $failedTests
+          $comment += '```' + "`n`n"
+          $comment += "</details>`n`n"
+        }
+        
+        # Add overall coverage summary
+        if (Test-Path "coverage-report/Summary.txt") {
+          $comment += "### 📊 Coverage Summary`n`n"
+          $comment += '```text' + "`n"
+          $comment += Get-Content "coverage-report/Summary.txt" -Raw
+          $comment += '```' + "`n`n"
+        }
+
+        # Add method-level coverage
+        if (Test-Path "coverage-report/method-coverage.txt") {
+          $comment += "<details>`n"
+          $comment += "<summary>📋 Method-Level Coverage Details (click to expand)</summary>`n`n"
+          $comment += '```text' + "`n"
+          $comment += Get-Content "coverage-report/method-coverage.txt" -Raw
+          $comment += '```' + "`n`n"
+          $comment += "</details>`n`n"
+        }
+        
+        # Add uncovered lines information
+        if (Test-Path "coverage-output/coverage.cobertura.xml") {
+          try {
+            [xml]$coverageXml = Get-Content "coverage-output/coverage.cobertura.xml"
+            $uncoveredLines = @()
+            
+            foreach ($pkg in $coverageXml.coverage.packages.package) {
+              foreach ($class in $pkg.classes.class) {
+                $fileName = $class.filename
+                $className = $class.name
+                
+                foreach ($line in $class.lines.line) {
+                  if ([int]$line.hits -eq 0) {
+                    $uncoveredLines += [PSCustomObject]@{
+                      File = $fileName
+                      Class = $className
+                      LineNumber = $line.number
+                    }
+                  }
+                }
+              }
+            }
+            
+            if ($uncoveredLines.Count -gt 0) {
+              $comment += "### ⚠️ Uncovered Lines ($($uncoveredLines.Count) lines)`n`n"
+              $comment += "<details>`n"
+              $comment += "<summary>Click to see uncovered lines</summary>`n`n"
+              
+              # Group by file
+              $byFile = $uncoveredLines | Group-Object -Property File
+              
+              foreach ($fileGroup in $byFile) {
+                $relPath = $fileGroup.Name -replace '.*/(P\d+/)', '$1'
+                $comment += "**``$relPath``**`n"
+                $lines = ($fileGroup.Group | ForEach-Object { $_.LineNumber }) | Sort-Object
+                
+                # Group consecutive lines into ranges
+                $ranges = @()
+                $start = $lines[0]
+                $prev = $lines[0]
+                
+                for ($i = 1; $i -lt $lines.Count; $i++) {
+                  if ([int]$lines[$i] -eq ([int]$prev + 1)) {
+                    $prev = $lines[$i]
+                  } else {
+                    if ($start -eq $prev) {
+                      $ranges += "L$start"
+                    } else {
+                      $ranges += "L$start-L$prev"
+                    }
+                    $start = $lines[$i]
+                    $prev = $lines[$i]
+                  }
+                }
+                
+                # Add the last range
+                if ($start -eq $prev) {
+                  $ranges += "L$start"
+                } else {
+                  $ranges += "L$start-L$prev"
+                }
+                
+                $comment += "- Lines: " + ($ranges -join ", ") + "`n`n"
+              }
+              
+              $comment += "</details>`n`n"
+            }
+          } catch {
+            Write-Host "Warning: Could not parse coverage XML for uncovered lines: $_" -ForegroundColor Yellow
+          }
+        }
+        
+        # Add link to HTML report artifact
+        $comment += "### 📁 Detailed Reports`n`n"
+        $comment += "- 📊 [Download Coverage Reports](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}#artifacts) (HTML, XML, badges)`n"
+        $comment += "- 📄 Method-level coverage breakdown included`n"
+        $comment += "- 📈 Cobertura XML for CI integration`n`n"
+        
+        # Add diagnostics if there were issues
+        if ($exitCode -ne "0") {
+          $comment += "### 📋 Diagnostics`n`n"
+          
+          if ($noFrameworkTests) {
+            $comment += "**❌ No framework tests were discovered**`n`n"
+            $comment += "- The test files compile, but contain no NUnit, MSTest or xUnit test attributes`n"
+            $comment += "- Hand-rolled test helpers/classes are not executed by this workflow`n"
+            $comment += "- Rewrite the tests with a supported framework so they run and are measured`n`n"
+          }
+          
+          # Check what went wrong
+          if (-not (Test-Path "coverage-output/coverage.cobertura.xml")) {
+            $comment += "**❌ Coverage data was not generated**`n`n"
+            $comment += "This typically indicates:`n"
+            $comment += "- Tests crashed or threw unhandled exceptions`n"
+            $comment += "- Test host process terminated abnormally`n"
+            $comment += "- Build failures preventing test execution`n`n"
+          } elseif (-not (Test-Path "coverage-report/Summary.txt")) {
+            $comment += "**❌ Coverage report generation failed**`n`n"
+            $comment += "Possible causes:`n"
+            $comment += "- ReportGenerator tool issue`n"
+            $comment += "- Invalid coverage data format`n`n"
+          } else {
+            # Coverage was generated, check for specific issues
+            $hasFailed = $testSummary.Failed -and ([int]$testSummary.Failed -gt 0)
+            $coverageData = Get-Content "coverage-report/Summary.txt" -Raw
+            
+            if ($coverageData -match "Line coverage: ([\d.]+)%") {
+              $lineCoverage = [double]$Matches[1]
+              if ($lineCoverage -lt 99.0) {
+                $comment += "**⚠️ Coverage Below Threshold**`n`n"
+                $comment += "| Metric | Value |`n"
+                $comment += "|--------|-------|`n"
+                $comment += "| Required | ≥99.0% |`n"
+                $comment += "| Achieved | $lineCoverage% |`n"
+                $comment += "| Gap | $([math]::Round(99.0 - $lineCoverage, 2))% |`n`n"
+              }
+            } elseif ($coverageData -match "Coverage: ([\d.]+)%") {
+              # The check-coverage script rewrites Summary.txt on case-insensitive
+              # file systems, so also accept its "### Coverage: NN%" heading.
+              $lineCoverage = [double]$Matches[1]
+              if ($lineCoverage -lt 99.0) {
+                $comment += "**⚠️ Coverage Below Threshold**`n`n"
+                $comment += "| Metric | Value |`n"
+                $comment += "|--------|-------|`n"
+                $comment += "| Required | ≥99.0% |`n"
+                $comment += "| Achieved | $lineCoverage% |`n"
+                $comment += "| Gap | $([math]::Round(99.0 - $lineCoverage, 2))% |`n`n"
+              }
+            }
+            
+            if ($hasFailed) {
+              $comment += "**⚠️ Some Tests Failed**`n`n"
+              $comment += "See 'Failed Test Details' section above for error messages and stack traces.`n`n"
+            }
+          }
+          
+          $comment += "📋 **Next Steps:**`n"
+          $comment += "- Review [workflow logs](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) for full details`n"
+          $comment += "- Check failed tests and add missing test cases`n"
+          $comment += "- Ensure all code paths are covered by tests`n`n"
+        }
+        
+        # Add footer
+        $comment += "---`n"
+        $comment += "*Coverage generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss UTC')*  `n"
+        $comment += "*Workflow run: [#${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})*`n"
+        
+        # Save to file
+        $comment | Out-File -FilePath $commentFile -Encoding UTF8
+        
+        # Verify the file was created
+        if (-not (Test-Path $commentFile)) {
+          Write-Host "❌ Error: Failed to create PR comment file" -ForegroundColor Red
+          exit 1
+        }
+        
+        $fileSize = (Get-Item $commentFile).Length
+        Write-Host "✓ PR comment content generated ($fileSize bytes)" -ForegroundColor Green
+        
+        # Show preview of comment (first 500 characters)
+        Write-Host "`nComment preview:" -ForegroundColor Cyan
+        $preview = Get-Content $commentFile -Raw
+        if ($preview.Length -gt 500) {
+          Write-Host ($preview.Substring(0, 500) + "...") -ForegroundColor Gray
+        } else {
+          Write-Host $preview -ForegroundColor Gray
+        }
+        
+        # Also save for artifact
+        if (Test-Path "coverage-report") {
+          Copy-Item $commentFile "coverage-report/pr-comment.md" -Force -ErrorAction SilentlyContinue
+          if (Test-Path "coverage-report/pr-comment.md") {
+            Write-Host "✓ Comment also saved to coverage-report/" -ForegroundColor Green
+          }
+        }
+    
+    - name: Upload coverage reports as artifacts
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: coverage-reports
+        path: |
+          coverage-report/
+          coverage-output/
+          pr-comment.md
+        retention-days: 30
+    
+    - name: Post/Update PR comment
+      if: always() && github.event_name == 'pull_request'
+      uses: actions/github-script@v7
+      with:
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        script: |
+          const fs = require('fs');
+          
+          if (!fs.existsSync('pr-comment.md')) {
+            console.log('PR comment file not found, skipping comment');
+            return;
+          }
+          
+          const commentBody = fs.readFileSync('pr-comment.md', 'utf8');
+          
+          // Find existing comment from this bot
+          const { data: comments } = await github.rest.issues.listComments({
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            issue_number: context.issue.number,
+          });
+          
+          const botComment = comments.find(comment => 
+            comment.user.type === 'Bot' && 
+            comment.body.includes('C# Test Coverage Report')
+          );
+          
+          if (botComment) {
+            // Update existing comment
+            await github.rest.issues.updateComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              comment_id: botComment.id,
+              body: commentBody
+            });
+            console.log('✓ Updated existing PR comment');
+          } else {
+            // Create new comment
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: commentBody
+            });
+            console.log('✓ Created new PR comment');
+          }
+    
+    - name: Display coverage summary in job
+      if: always()
+      shell: pwsh
+      run: |
+        Write-Host "`n=========================================" -ForegroundColor Cyan
+        Write-Host "       WORKFLOW SUMMARY" -ForegroundColor Cyan
+        Write-Host "=========================================`n" -ForegroundColor Cyan
+        
+        if (Test-Path "coverage-report/Summary.txt") {
+          Get-Content "coverage-report/Summary.txt"
+        } else {
+          Write-Host "⚠️ Coverage report not generated" -ForegroundColor Yellow
+        }
+        
+        Write-Host "`n=========================================" -ForegroundColor Cyan
+        
+        if (Test-Path "coverage-report/method-coverage.txt") {
+          Write-Host "`nMethod-level details available in artifacts" -ForegroundColor Cyan
+        }
+        
+        Write-Host "`n✅ Workflow completed (reporting mode - PR not blocked)" -ForegroundColor Green

@@ -1,0 +1,45 @@
+name: C# based assignment (P2)
+
+on:
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+    inputs:
+      source_directory:
+        description: 'Source code directory (relative to repo root)'
+        required: false
+        default: 'P2'
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  # For workflow_dispatch, use the input; for pull_request, default to P2 directory
+  SOURCE_DIR: ${{ github.event.inputs.source_directory || 'P2' }}
+
+jobs:
+  build-and-run-P2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Only run this workflow if PR title contains 'P2'
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.title, 'P2') }}
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v5
+
+    - name: Setup .NET 8
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '8.0.x'
+
+    - name: Build and run entry point
+      timeout-minutes: 5
+      shell: pwsh
+      run: |
+        Write-Host "Starting C# build and run workflow..."
+        Write-Host "Source directory: $env:SOURCE_DIR"
+
+        ./.github/workflows/scripts/csharp-run-app.ps1 -SourceDir "$env:SOURCE_DIR"
+        exit $LASTEXITCODE

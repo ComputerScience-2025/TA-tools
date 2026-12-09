@@ -1,0 +1,26 @@
+name: C++ based assignment (P3)
+
+on:
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  build-and-test-P3:
+    runs-on: ubuntu-latest
+    if: ${{ contains(github.event.pull_request.title, 'P3') }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: List Directory
+        working-directory: P3/
+        run: ls
+      - name: Build
+        working-directory: P3/
+        run: g++ -g -O0 -std=c++23 -o P3 *.cpp *.h
+      - name: Run
+        working-directory: P3/
+        run: ./P3
+      - name: Install Valgrind
+        run: sudo apt-get install -y valgrind
+      - name: Memory Check
+        working-directory: P3/
+        run: valgrind --leak-check=full ./P3
