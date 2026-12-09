@@ -1,5 +1,6 @@
 import { generateText, streamText, type JSONValue, type LanguageModel, type ModelMessage } from "ai";
 import { createOpenAI } from "@ai-sdk/openai";
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 
@@ -101,7 +102,21 @@ export class LlmClient {
         let provider: Provider;
         switch (providerConfig.sdk) {
             case ProviderSDKEnum.OpenAI:
-                provider = createOpenAI(options);
+                // A custom endpoint speaks the OpenAI-compatible dialect, whose
+                // chat model streams reasoning_content as reasoning deltas; the
+                // official provider's chat model drops it. Still named "openai"
+                // so providerOptions keep their key.
+                if (providerConfig.endpoint.length > 0) {
+                    provider = createOpenAICompatible({
+                        name: "openai",
+                        apiKey: providerConfig.api_key,
+                        baseURL: providerConfig.endpoint,
+                        headers: options.headers,
+                        includeUsage: true,
+                    });
+                } else {
+                    provider = createOpenAI(options);
+                }
                 break;
             case ProviderSDKEnum.Anthropic:
                 provider = createAnthropic(options);

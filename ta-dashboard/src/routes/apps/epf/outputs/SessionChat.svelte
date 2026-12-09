@@ -280,7 +280,7 @@
 						{/if}
 						{#if $chatStreaming.text.length > 0}
 							<div class="chat-user-text">{$chatStreaming.text}</div>
-						{:else}
+						{:else if $chatStreaming.reasoning.length === 0}
 							<p class="is-size-7 has-text-grey">Waiting for the model…</p>
 						{/if}
 					</article>

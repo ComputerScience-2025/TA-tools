@@ -218,6 +218,7 @@ Note: since it is a git submodule, need to check for uncommitted changes separat
 | `dompurify` | `ta-dashboard` | **MPL-2.0 OR Apache-2.0** | Sanitizes rendered markdown (results can come from an untrusted repository) |
 | `@aws-sdk/client-s3` | `even-playingfield` (runtime), `ta-dashboard` | Apache-2.0 | S3-compatible config uploads; lazy-loaded only when saving |
 | `@smithy/fetch-http-handler` | `even-playingfield` (runtime), `ta-dashboard` | Apache-2.0 | Makes the S3 SDK use `fetch` in Bun and the browser (and lets tests stub it) |
+| `@ai-sdk/openai-compatible` | `even-playingfield` (runtime), `ta-dashboard` | Apache-2.0 | OpenAI-dialect providers with a custom endpoint (`sdk = "openai"` + `endpoint`); unlike `@ai-sdk/openai` chat it streams `reasoning_content` as reasoning deltas |
 
 The bundled web graph is ~90 KB gzip for storage + glob and ~155 KB gzip with the terminal; it is loaded only on `/apps/epf`
 through dynamic imports. The S3 SDK is a separate lazy chunk fetched only when a library config is uploaded to S3. Note the LGPL
