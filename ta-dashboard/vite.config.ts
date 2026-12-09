@@ -16,6 +16,7 @@ const EPF_RUNTIME_DEPS = [
 	'@ai-sdk/openai',
 	'@ai-sdk/anthropic',
 	'@ai-sdk/google',
+	'@ai-sdk/openai-compatible',
 	'@aws-sdk/client-s3',
 	'@smithy/fetch-http-handler'
 ];
