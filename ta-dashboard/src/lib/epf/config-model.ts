@@ -97,6 +97,7 @@ export function humanizeKey(key: string): string {
 
 const ENUM_LABELS: Record<string, string> = {
 	openai: "OpenAI",
+	"openai-responses": "OpenAI Responses",
 	anthropic: "Anthropic",
 	google: "Google",
 	xhigh: "Extra high",
@@ -184,6 +185,10 @@ const FIELD_HELP: { pattern: string; help: string }[] = [
 	{
 		pattern: "llm.providers.*.headers",
 		help: "Extra request headers. Anthropic needs \"anthropic-dangerous-direct-browser-access: true\" in a browser."
+	},
+	{
+		pattern: "llm.providers.*.sdk",
+		help: "OpenAI uses Chat Completions for a custom endpoint (Responses only for api.openai.com). OpenAI Responses forces POST {endpoint}/responses, for endpoints such as OpenRouter's /api/v1/responses; reasoning effort is sent for any model id."
 	},
 	{
 		pattern: "analysis_workflows.*.model",

@@ -104,6 +104,19 @@ this session does not make the text the remembered engine source, but the intera
 including API keys) so a refresh does not lose work. The results viewer's `#source=workspace` mode lists the recorded outputs,
 so fetched repositories and configs never appear as results.
 
+### LLM provider API dialects
+
+`llm.providers.*.sdk` selects the API dialect. `sdk = "openai"` uses Chat Completions for a custom endpoint and the Responses API only for `api.openai.com`. `sdk = "openai-responses"` forces the Responses API against any API: EPF posts to `{endpoint}/responses` (a full `.../responses` URL is also accepted) and sends `store = false` because stateless implementations such as OpenRouter reject stored state. A custom endpoint is treated as a reasoning endpoint, so `reasoning_effort` is sent for any model id while `temperature` and `top_p` are omitted; an empty endpoint (api.openai.com) keeps the SDK's model-id detection. Chat continuation replays assistant items with the item ids the provider returned (synthetic ids are assigned when a message has none), so stateless endpoints receive the complete history rather than item references.
+
+An OpenRouter Responses provider looks like this:
+
+```toml
+[llm.providers.openrouter-responses]
+sdk = "openai-responses"
+endpoint = "https://openrouter.ai/api/v1"
+api_key = "sk-or-..."
+```
+
 ### Interactive config editor
 
 The dashboard's Config tab edits the whole config through a form generated from `ConfigSchema`, not a free-form TOML textarea:

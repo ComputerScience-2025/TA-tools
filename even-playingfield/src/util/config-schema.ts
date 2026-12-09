@@ -7,6 +7,13 @@ export enum OutputViewingModeEnum {
 
 export enum ProviderSDKEnum {
     OpenAI = "openai",
+    /**
+     * OpenAI's Responses API (`POST {endpoint}/responses`) against any
+     * OpenAI-compatible endpoint. `OpenAI` above keeps using Chat Completions
+     * for a custom endpoint, so this value is the explicit opt-in for
+     * stateless Responses implementations such as OpenRouter.
+     */
+    OpenAIResponses = "openai-responses",
     Anthropic = "anthropic",
     Google = "google",
 }

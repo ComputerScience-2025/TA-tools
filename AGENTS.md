@@ -99,7 +99,7 @@ other providers reject those with `501 NotImplemented`. The check is not atomic:
 
 Key dependencies: `ai` (Vercel AI SDK core), `@ai-sdk/openai`, `@ai-sdk/anthropic`, `@ai-sdk/google`, `@aws-sdk/client-s3`, `@smithy/fetch-http-handler`, `chalk`, `smol-toml`, `zod-defaults`.
 
-LLM providers are configured under `[llm.providers.*]`. Each provider must declare `sdk`, `endpoint`, and `api_key`; the `api_key` is intentionally required and the SDK's env-var fallback is explicitly blocked.
+LLM providers are configured under `[llm.providers.*]`. Each provider must declare `sdk`, `endpoint`, and `api_key`; the `api_key` is intentionally required and the SDK's env-var fallback is explicitly blocked. `sdk = "openai"` uses Chat Completions for a custom endpoint (and the Responses API only for api.openai.com); `sdk = "openai-responses"` forces the Responses API at `{endpoint}/responses` and sends `store = false` (stateless endpoints such as OpenRouter reject stored state). A custom endpoint is treated as a reasoning endpoint so `reasoning_effort` applies to any model id (temperature/top_p are omitted); an empty endpoint keeps the SDK's model-id detection.
 
 Distribution: Published as npm package `even-pf`. Platform-specific native binaries under `npm/even-pf-{platform}/`. `bin/even-pf.js` is the JS launcher that detects platform and spawns the correct binary.
 

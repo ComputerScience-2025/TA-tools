@@ -118,6 +118,20 @@ export class LlmClient {
                     provider = createOpenAI(options);
                 }
                 break;
+            case ProviderSDKEnum.OpenAIResponses: {
+                // `@ai-sdk/openai` appends `/responses` to the base URL, so a
+                // provider endpoint follows the same base-URL convention as the
+                // Chat Completions path. Stateless implementations (OpenRouter)
+                // only accept `store: false`; see `buildProviderOptions`.
+                const baseURL = normalizeResponsesEndpoint(providerConfig.endpoint);
+                const openai = createOpenAI({
+                    apiKey: providerConfig.api_key,
+                    ...(baseURL.length > 0 ? { baseURL } : {}),
+                    headers: options.headers,
+                });
+                provider = (modelId) => openai.responses(modelId);
+                break;
+            }
             case ProviderSDKEnum.Anthropic:
                 provider = createAnthropic(options);
                 break;
@@ -134,14 +148,35 @@ export class LlmClient {
 
     private buildProviderOptions(
         modelSettings: ModelConfig,
-        sdk: ProviderSDKEnum,
+        providerConfig: LLMConfig["providers"][string],
     ): Record<string, Record<string, JSONValue>> {
         // We intentionally support only provider-native reasoning-level options.
         // Budget-based thinking (Anthropic thinking.budgetTokens / Google thinkingConfig.thinkingBudget)
         // is not supported because those models are considered old for this project.
-        switch (sdk) {
+        switch (providerConfig.sdk) {
             case ProviderSDKEnum.OpenAI:
                 return { openai: { reasoningEffort: modelSettings.reasoning_effort } };
+            case ProviderSDKEnum.OpenAIResponses:
+                // Responses endpoints are stateless unless they implement
+                // OpenAI's storage. OpenRouter requires `store: false` and
+                // rejects stored state, and the SDK then replays complete
+                // assistant items instead of `item_reference`s.
+                //
+                // A custom endpoint is treated as a reasoning endpoint:
+                // `forceReasoning` sends `reasoning.effort` for model ids the
+                // SDK does not recognize (OpenRouter slugs such as
+                // `meta/muse-ember-1.1:free`), and as with OpenAI's reasoning
+                // models `temperature`/`top_p` are omitted. api.openai.com
+                // keeps the SDK's model-id detection so non-reasoning models
+                // still work.
+                return {
+                    openai: {
+                        reasoningEffort: modelSettings.reasoning_effort,
+                        reasoningSummary: "auto",
+                        store: false,
+                        ...(providerConfig.endpoint.trim().length > 0 ? { forceReasoning: true } : {}),
+                    },
+                };
             case ProviderSDKEnum.Anthropic:
                 return { anthropic: { effort: modelSettings.reasoning_effort } };
             case ProviderSDKEnum.Google:
@@ -169,7 +204,7 @@ export class LlmClient {
             modelSettings,
             providerConfig,
             languageModel: provider(modelSettings.model_name),
-            providerOptions: this.buildProviderOptions(modelSettings, providerConfig.sdk),
+            providerOptions: this.buildProviderOptions(modelSettings, providerConfig),
         };
     }
 
@@ -349,6 +384,9 @@ export class LlmClient {
         const maxRetries = modelSettings.max_retries;
         const retryDelayMs = modelSettings.retry_delay_ms;
         const totalAttempts = maxRetries + 1;
+        const requestMessages = context.providerConfig.sdk === ProviderSDKEnum.OpenAIResponses
+            ? ensureAssistantItemIds(messages)
+            : messages;
 
         let partialText = "";
         let partialReasoning = "";
@@ -371,7 +409,7 @@ export class LlmClient {
                 const result = streamText({
                     model: context.languageModel,
                     system: systemPrompt,
-                    messages,
+                    messages: requestMessages,
                     maxOutputTokens: modelSettings.max_completion_tokens,
                     temperature: modelSettings.temperature,
                     topP: modelSettings.top_p,
@@ -461,6 +499,70 @@ export class ChatAbortedError extends Error {
         super(reason !== undefined && reason.length > 0 ? reason : "Chat stream aborted");
         this.name = "ChatAbortedError";
     }
+}
+
+/**
+ * `@ai-sdk/openai` appends `/responses` to the configured base URL. Provider
+ * docs often print the full endpoint instead, so accept both forms.
+ */
+export function normalizeResponsesEndpoint(endpoint: string): string {
+    let normalized = endpoint.trim();
+    while (normalized.endsWith("/")) {
+        normalized = normalized.slice(0, -1);
+    }
+    const responsesSuffix = "/responses";
+    if (normalized.endsWith(responsesSuffix)) {
+        normalized = normalized.slice(0, -responsesSuffix.length);
+    }
+    return normalized;
+}
+
+/**
+ * Stateless Responses endpoints accept complete assistant message items, not
+ * references into server-side storage. The OpenAI provider keeps real item ids
+ * for its own output; partial messages (a failed stream) and sessions recorded
+ * by another provider have none, so give them a stable synthetic id. Without
+ * one, the SDK emits an easy-input assistant message whose `output_text`
+ * content stateless implementations such as OpenRouter reject.
+ */
+function ensureAssistantItemIds(messages: ModelMessage[]): ModelMessage[] {
+    return messages.map((message, messageIndex) => {
+        if (message.role !== "assistant" || typeof message.content === "string") {
+            return message;
+        }
+        let changed = false;
+        const content = message.content.map((part) => {
+            if (part.type !== "text") {
+                return part;
+            }
+            const currentItemID = part.providerOptions?.["openai"]?.["itemId"];
+            if (typeof currentItemID === "string" && currentItemID.length > 0) {
+                return part;
+            }
+            changed = true;
+            return {
+                ...part,
+                providerOptions: {
+                    ...part.providerOptions,
+                    openai: {
+                        ...part.providerOptions?.["openai"],
+                        itemId: syntheticItemID(messageIndex, part.text),
+                    },
+                },
+            } as typeof part;
+        });
+        return changed ? { ...message, content } : message;
+    });
+}
+
+/** Stable id for an assistant message the provider did not assign one to. */
+function syntheticItemID(messageIndex: number, text: string): string {
+    let hash = 0x811c9dc5;
+    for (let index = 0; index < text.length; index++) {
+        hash ^= text.charCodeAt(index);
+        hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return `msg_epf_${messageIndex}_${hash.toString(16)}`;
 }
 
 async function delay(ms: number): Promise<void> {

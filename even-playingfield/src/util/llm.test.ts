@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 
+import type { ModelMessage } from "ai";
+
 import { messageReasoning } from "./chat-session.ts";
 import { LLMConfigSchema } from "./config-schema.ts";
-import { LlmClient } from "./llm.ts";
+import { LlmClient, normalizeResponsesEndpoint } from "./llm.ts";
 
 const noop = (): void => {};
 
@@ -137,6 +139,238 @@ describe("LlmClient with an OpenAI-compatible endpoint", () => {
             expect(messageReasoning(result.responseMessages[0]!)).toBe("Let me think.");
             expect(stub.requests).toHaveLength(1);
             expect(stub.requests[0]!.body["stream"]).toBeUndefined();
+        } finally {
+            stub.restore();
+        }
+    });
+});
+
+function createResponsesClient(endpoint = "https://compat.example/v1"): LlmClient {
+    const llm = LLMConfigSchema.parse({
+        providers: {
+            compat: {
+                sdk: "openai-responses",
+                endpoint,
+                api_key: "test-key",
+                headers: {},
+            },
+        },
+        models: {
+            reasoner: {
+                provider: "compat",
+                model_name: "meta/muse-ember-1.1:free",
+                seed: 42,
+                max_retries: 0,
+            },
+        },
+        prompt_replacement: {},
+    });
+    return new LlmClient(llm);
+}
+
+function responsesCompletionBody(text = "Answer"): string {
+    return JSON.stringify({
+        id: "resp_1",
+        object: "response",
+        created_at: 1,
+        model: "meta/muse-ember-1.1:free",
+        status: "completed",
+        output: [{
+            id: "msg_1",
+            type: "message",
+            role: "assistant",
+            status: "completed",
+            content: [{ type: "output_text", text, annotations: [] }],
+        }],
+        usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+    });
+}
+
+function responsesStreamBody(): string {
+    const events: Record<string, unknown>[] = [
+        {
+            type: "response.created",
+            response: {
+                id: "resp_1",
+                object: "response",
+                created_at: 1,
+                model: "meta/muse-ember-1.1:free",
+                status: "in_progress",
+                output: [],
+            },
+        },
+        {
+            type: "response.output_item.added",
+            output_index: 0,
+            item: { id: "rs_1", type: "reasoning", status: "in_progress", summary: [], encrypted_content: null },
+        },
+        {
+            type: "response.reasoning_summary_text.delta",
+            item_id: "rs_1",
+            summary_index: 0,
+            delta: "Let me think.",
+        },
+        {
+            type: "response.output_item.added",
+            output_index: 1,
+            item: { id: "msg_1", type: "message", role: "assistant", status: "in_progress", content: [] },
+        },
+        { type: "response.output_text.delta", item_id: "msg_1", output_index: 1, content_index: 0, delta: "Answer" },
+        { type: "response.output_text.delta", item_id: "msg_1", output_index: 1, content_index: 0, delta: " done" },
+        {
+            type: "response.output_item.done",
+            output_index: 1,
+            item: {
+                id: "msg_1",
+                type: "message",
+                role: "assistant",
+                status: "completed",
+                content: [{ type: "output_text", text: "Answer done", annotations: [] }],
+            },
+        },
+        {
+            type: "response.completed",
+            response: {
+                id: "resp_1",
+                object: "response",
+                created_at: 1,
+                model: "meta/muse-ember-1.1:free",
+                status: "completed",
+                output: [],
+                usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+            },
+        },
+    ];
+    return events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("") + "data: [DONE]\n\n";
+}
+
+function inputItems(body: Record<string, unknown>): Record<string, unknown>[] {
+    const input = body["input"];
+    return Array.isArray(input) ? input as Record<string, unknown>[] : [];
+}
+
+describe("normalizeResponsesEndpoint", () => {
+    test("accepts a base URL or the full documented endpoint", () => {
+        expect(normalizeResponsesEndpoint("https://openrouter.ai/api/v1")).toBe("https://openrouter.ai/api/v1");
+        expect(normalizeResponsesEndpoint("https://openrouter.ai/api/v1/")).toBe("https://openrouter.ai/api/v1");
+        expect(normalizeResponsesEndpoint("https://openrouter.ai/api/v1/responses")).toBe("https://openrouter.ai/api/v1");
+        expect(normalizeResponsesEndpoint("")).toBe("");
+    });
+});
+
+describe("LlmClient with a Responses API endpoint", () => {
+    test("sends a stateless responses completion with forced reasoning", async () => {
+        const stub = stubFetch(() => new Response(responsesCompletionBody(), {
+            headers: { "content-type": "application/json" },
+        }));
+        try {
+            const result = await createResponsesClient().generateCompletion(noop, noop, "reasoner", "Be brief.", "Hi");
+
+            expect(result.text).toBe("Answer");
+            expect(result.metrics.totalTokens).toBe(15);
+            expect(result.responseMessages).toHaveLength(1);
+
+            expect(stub.requests).toHaveLength(1);
+            const request = stub.requests[0]!;
+            expect(request.url).toBe("https://compat.example/v1/responses");
+            expect(request.body["store"]).toBe(false);
+            expect(request.body["reasoning"]).toEqual({ effort: "high", summary: "auto" });
+            expect(request.body["temperature"]).toBeUndefined();
+            expect(inputItems(request.body)).toEqual([
+                { role: "developer", content: "Be brief." },
+                { role: "user", content: [{ type: "input_text", text: "Hi" }] },
+            ]);
+        } finally {
+            stub.restore();
+        }
+    });
+
+    test("streams output text and reasoning summary deltas", async () => {
+        const stub = stubFetch(() => new Response(responsesStreamBody(), {
+            headers: { "content-type": "text/event-stream" },
+        }));
+        try {
+            const events: string[] = [];
+            const result = await createResponsesClient().chatStream(
+                noop,
+                noop,
+                "reasoner",
+                "Be brief.",
+                [{ role: "user", content: "Hi" }],
+                {
+                    onText: (delta) => events.push(`text:${delta}`),
+                    onReasoning: (delta) => events.push(`reasoning:${delta}`),
+                },
+            );
+
+            expect(events).toEqual(["reasoning:Let me think.", "text:Answer", "text: done"]);
+            expect(result.status).toBe("succeeded");
+            expect(result.text).toBe("Answer done");
+            expect(result.reasoning).toBe("Let me think.");
+            expect(result.metrics?.totalTokens).toBe(15);
+            expect(stub.requests[0]!.body["store"]).toBe(false);
+        } finally {
+            stub.restore();
+        }
+    });
+
+    test("replays assistant items by value with their item id", async () => {
+        const stub = stubFetch(() => new Response(responsesCompletionBody(), {
+            headers: { "content-type": "application/json" },
+        }));
+        try {
+            const messages: ModelMessage[] = [
+                { role: "user", content: "Hi" },
+                {
+                    role: "assistant",
+                    content: [{
+                        type: "text",
+                        text: "Hello",
+                        providerOptions: { openai: { itemId: "msg_real" } },
+                    }],
+                },
+                { role: "user", content: "Continue" },
+            ];
+            await createResponsesClient().chatStream(noop, noop, "reasoner", "Be brief.", messages);
+
+            const items = inputItems(stub.requests[0]!.body);
+            expect(items.some((item) => item["type"] === "item_reference")).toBe(false);
+            const assistant = items.find((item) => item["role"] === "assistant");
+            expect(assistant?.["id"]).toBe("msg_real");
+            expect(assistant?.["content"]).toEqual([{ type: "output_text", text: "Hello" }]);
+        } finally {
+            stub.restore();
+        }
+    });
+
+    test("assigns a stable synthetic item id to assistant messages without one", async () => {
+        const stub = stubFetch(() => new Response(responsesCompletionBody(), {
+            headers: { "content-type": "application/json" },
+        }));
+        try {
+            const messages: ModelMessage[] = [
+                { role: "user", content: "Hi" },
+                { role: "assistant", content: [{ type: "text", text: "Partial answer" }] },
+                { role: "user", content: "Continue" },
+            ];
+            await createResponsesClient().chatStream(noop, noop, "reasoner", "Be brief.", messages);
+
+            const assistant = inputItems(stub.requests[0]!.body).find((item) => item["role"] === "assistant");
+            expect(typeof assistant?.["id"]).toBe("string");
+            expect(String(assistant?.["id"])).toStartWith("msg_epf_");
+        } finally {
+            stub.restore();
+        }
+    });
+
+    test("accepts the documented full responses URL", async () => {
+        const stub = stubFetch(() => new Response(responsesCompletionBody(), {
+            headers: { "content-type": "application/json" },
+        }));
+        try {
+            await createResponsesClient("https://compat.example/v1/responses")
+                .generateCompletion(noop, noop, "reasoner", "Be brief.", "Hi");
+            expect(stub.requests[0]!.url).toBe("https://compat.example/v1/responses");
         } finally {
             stub.restore();
         }
