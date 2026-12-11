@@ -669,9 +669,17 @@
 					class="input is-small"
 					autocomplete="off"
 					spellcheck="false"
+					list={descriptor.suggestions && descriptor.suggestions.length > 0 ? `${id}-suggestions` : undefined}
 					value={value}
 					oninput={(event) => setString(path, descriptor, event)}
 				/>
+				{#if descriptor.suggestions && descriptor.suggestions.length > 0}
+					<datalist id={`${id}-suggestions`}>
+						{#each descriptor.suggestions as suggestion (suggestion)}
+							<option value={suggestion} label={enumLabel(suggestion)}></option>
+						{/each}
+					</datalist>
+				{/if}
 			{/if}
 			{@render issueMessages(issues)}
 			{#if !compact && fieldHelp(path) !== null}

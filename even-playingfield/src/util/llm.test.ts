@@ -315,7 +315,7 @@ describe("LlmClient with a Responses API endpoint", () => {
         }
     });
 
-    test("replays assistant items by value with their item id", async () => {
+    test("replays assistant items by value without item references", async () => {
         const stub = stubFetch(() => new Response(responsesCompletionBody(), {
             headers: { "content-type": "application/json" },
         }));
@@ -334,31 +334,12 @@ describe("LlmClient with a Responses API endpoint", () => {
             ];
             await createResponsesClient().chatStream(noop, noop, "reasoner", "Be brief.", messages);
 
+            // With `store: false` the provider replays the complete item
+            // instead of a reference into server-side storage.
             const items = inputItems(stub.requests[0]!.body);
             expect(items.some((item) => item["type"] === "item_reference")).toBe(false);
             const assistant = items.find((item) => item["role"] === "assistant");
-            expect(assistant?.["id"]).toBe("msg_real");
-            expect(assistant?.["content"]).toEqual([{ type: "output_text", text: "Hello" }]);
-        } finally {
-            stub.restore();
-        }
-    });
-
-    test("assigns a stable synthetic item id to assistant messages without one", async () => {
-        const stub = stubFetch(() => new Response(responsesCompletionBody(), {
-            headers: { "content-type": "application/json" },
-        }));
-        try {
-            const messages: ModelMessage[] = [
-                { role: "user", content: "Hi" },
-                { role: "assistant", content: [{ type: "text", text: "Partial answer" }] },
-                { role: "user", content: "Continue" },
-            ];
-            await createResponsesClient().chatStream(noop, noop, "reasoner", "Be brief.", messages);
-
-            const assistant = inputItems(stub.requests[0]!.body).find((item) => item["role"] === "assistant");
-            expect(typeof assistant?.["id"]).toBe("string");
-            expect(String(assistant?.["id"])).toStartWith("msg_epf_");
+            expect(assistant?.["content"]).toBe("Hello");
         } finally {
             stub.restore();
         }
@@ -432,16 +413,20 @@ describe("LlmClient reasoning effort dialects", () => {
         }
     });
 
-    test("passes \"max\" verbatim on the official Responses path", async () => {
+    test("maps \"max\" to the closest supported level on the official Responses path", async () => {
         const stub = stubFetch(() => new Response(responsesCompletionBody(), {
             headers: { "content-type": "application/json" },
         }));
         try {
+            const warns: string[] = [];
             const client = createCustomClient({ endpoint: "", modelName: "gpt-5", effort: "max" });
-            await client.generateCompletion(noop, noop, "reasoner", "Be brief.", "Hi");
+            await client.generateCompletion(noop, (message) => warns.push(message), "reasoner", "Be brief.", "Hi");
 
             expect(stub.requests[0]!.url).toBe("https://api.openai.com/v1/responses");
-            expect(stub.requests[0]!.body["reasoning"]).toEqual({ effort: "max" });
+            // gpt-5 does not offer "max"; the SDK rounds down and warns
+            // instead of EPF policing or silently dropping the level.
+            expect((stub.requests[0]!.body["reasoning"] as { effort?: string })?.effort).toBe("high");
+            expect(warns.join("\n")).toContain("mapped to effort");
         } finally {
             stub.restore();
         }
@@ -479,23 +464,26 @@ describe("LlmClient reasoning effort dialects", () => {
         }
     });
 
-    test("surfaces the SDK warning when detection drops reasoning on the official OpenAI path", async () => {
+    test("delegates model detection to the SDK on the official OpenAI path", async () => {
         const stub = stubFetch(() => new Response(responsesCompletionBody(), {
             headers: { "content-type": "application/json" },
         }));
         try {
-            const warns: string[] = [];
+            // An unrecognized slug on the empty-endpoint official path is
+            // treated as a non-reasoning model by the SDK: no reasoning
+            // field is sent and sampling parameters are kept. The forced
+            // Responses dialect above is the opt-in that overrides this.
             const client = createCustomClient({ endpoint: "", modelName: "meta/muse-ember-1.1:free", effort: "high" });
-            await client.generateCompletion(noop, (message) => warns.push(message), "reasoner", "Be brief.", "Hi");
+            await client.generateCompletion(noop, noop, "reasoner", "Be brief.", "Hi");
 
             expect(stub.requests[0]!.body["reasoning"]).toBeUndefined();
-            expect(warns.join("\n")).toContain("reasoningEffort");
+            expect(stub.requests[0]!.body["temperature"]).toBe(0.9);
         } finally {
             stub.restore();
         }
     });
 
-    test("passes \"max\" through to Anthropic", async () => {
+    test("maps \"max\" to a thinking budget for Anthropic", async () => {
         const payload = JSON.stringify({
             id: "msg_1",
             type: "message",
@@ -510,20 +498,31 @@ describe("LlmClient reasoning effort dialects", () => {
             const client = createCustomClient({ sdk: "anthropic", endpoint: "", modelName: "claude-sonnet-4-5", effort: "max" });
             await client.generateCompletion(noop, noop, "reasoner", "Be brief.", "Hi");
 
-            expect(stub.requests[0]!.body["output_config"]).toEqual({ effort: "max" });
+            const thinking = stub.requests[0]!.body["thinking"] as { type?: string; budget_tokens?: number };
+            expect(thinking.type).toBe("enabled");
+            expect(typeof thinking.budget_tokens).toBe("number");
+            expect(thinking.budget_tokens!).toBeGreaterThan(0);
         } finally {
             stub.restore();
         }
     });
 
-    test("rejects \"max\" for Google instead of sending an unsupported thinking level", async () => {
-        const client = createCustomClient({ sdk: "google", endpoint: "", modelName: "gemini-2.5-pro", effort: "max" });
-        let message = "";
+    test("maps \"max\" for Google instead of rejecting it", async () => {
+        const payload = JSON.stringify({
+            candidates: [{ content: { role: "model", parts: [{ text: "Answer" }] }, finishReason: "STOP" }],
+            usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 },
+        });
+        const stub = stubFetch(() => new Response(payload, { headers: { "content-type": "application/json" } }));
         try {
-            await client.generateCompletion(noop, noop, "reasoner", "Be brief.", "Hi");
-        } catch (error) {
-            message = error instanceof Error ? error.message : String(error);
+            const client = createCustomClient({ sdk: "google", endpoint: "", modelName: "gemini-2.5-pro", effort: "max" });
+            const result = await client.generateCompletion(noop, noop, "reasoner", "Be brief.", "Hi");
+
+            expect(result.text).toBe("Answer");
+            const generationConfig = stub.requests[0]!.body["generationConfig"] as { thinkingConfig?: { thinkingBudget?: number; thinkingLevel?: string } };
+            const mapped = generationConfig.thinkingConfig?.thinkingBudget ?? generationConfig.thinkingConfig?.thinkingLevel;
+            expect(mapped).toBeDefined();
+        } finally {
+            stub.restore();
         }
-        expect(message).toContain("Google provider does not support reasoning_effort \"max\"");
     });
 });

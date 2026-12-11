@@ -41,6 +41,12 @@ export type ConfigFieldDescriptor = {
     defaultValue?: unknown;
     hidden?: boolean;
     enumValues?: string[];
+    /**
+     * Preset values offered alongside free-text entry (rendered as a
+     * datalist). Suggestions only: any string remains valid, so fields
+     * whose vocabulary belongs to a provider SDK stay fail-open.
+     */
+    suggestions?: string[];
     minimum?: number;
     maximum?: number;
     title?: string;
@@ -71,6 +77,13 @@ const WIDGET_PATHS: Record<string, ConfigWidget> = {
     "testing_workflows.*.model": "model-reference",
 };
 
+const SUGGESTIONS_PATHS: Record<string, string[]> = {
+    // The AI SDK's portable reasoning levels. The schema accepts any
+    // non-empty string and the SDK maps the level per model, so these are
+    // editor presets only, never a validation list.
+    "llm.models.*.reasoning_effort": ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+};
+
 const HIDDEN_PATHS = new Set(["version"]);
 
 function pathPattern(segments: readonly string[]): string {
@@ -83,6 +96,10 @@ function widgetFor(segments: readonly string[]): ConfigWidget | undefined {
         return "textarea";
     }
     return WIDGET_PATHS[pattern];
+}
+
+function suggestionsFor(segments: readonly string[]): string[] | undefined {
+    return SUGGESTIONS_PATHS[pathPattern(segments)];
 }
 
 function resolveNode(node: JsonSchemaNode, root: JsonSchemaNode): JsonSchemaNode {
@@ -181,6 +198,10 @@ function walkNode(
     const widget = widgetFor(segments);
     if (widget !== undefined) {
         descriptor.widget = widget;
+    }
+    const suggestions = suggestionsFor(segments);
+    if (suggestions !== undefined) {
+        descriptor.suggestions = suggestions;
     }
     if (HIDDEN_PATHS.has(pathPattern(segments))) {
         descriptor.hidden = true;

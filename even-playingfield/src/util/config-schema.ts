@@ -49,7 +49,11 @@ export const ModelConfigSchema = z.object({
     top_p: z.number().min(0).max(1).default(1),
     frequency_penalty: z.number().min(-2).max(2).default(0),
     presence_penalty: z.number().min(-2).max(2).default(0),
-    reasoning_effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("high"),
+    // Free-form on purpose: the AI SDK maps the level to whatever the
+    // selected model supports, so future level names (or levels a given
+    // model does not offer) must not fail config loading here. Common
+    // values are documented in the dashboard editor help.
+    reasoning_effort: z.string().trim().toLowerCase().min(1).default("high"),
     max_retries: z.number().min(0).default(1),  // 0 for no retry
     retry_delay_ms: z.number().min(0).default(1000),
 });

@@ -53,11 +53,20 @@ export type ChatStreamResult = {
     error?: string;
 };
 
+/**
+ * The AI SDK's portable reasoning levels. The configured effort is a free
+ * string in config (see `ModelConfigSchema`) so future levels reach the SDK
+ * without an EPF change; the SDK maps the level to whatever the selected
+ * model supports. This cast is the one place that trust boundary lives.
+ */
+type ReasoningLevel = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
 type ModelContext = {
     modelSettings: ModelConfig;
     providerConfig: LLMConfig["providers"][string];
     languageModel: LanguageModel;
     providerOptions: Record<string, Record<string, JSONValue>>;
+    reasoning: ReasoningLevel;
 };
 
 /**
@@ -147,30 +156,23 @@ export class LlmClient {
     }
 
     private buildProviderOptions(
-        modelSettings: ModelConfig,
         providerConfig: LLMConfig["providers"][string],
     ): Record<string, Record<string, JSONValue>> {
-        // We intentionally support only provider-native reasoning-level options.
-        // Budget-based thinking (Anthropic thinking.budgetTokens / Google thinkingConfig.thinkingBudget)
-        // is not supported because those models are considered old for this project.
+        // Reasoning effort is deliberately NOT set here. Callers pass the
+        // configured level as the top-level `reasoning` option and each
+        // provider SDK maps it to whatever the selected model supports
+        // (rounding to the closest supported level with a warning when
+        // needed). Setting the effort in providerOptions instead would
+        // take precedence and silently bypass that mapping, and would make
+        // EPF police per-model effort vocabularies that change faster than
+        // dependencies are bumped. Unsupported pairings surface as SDK
+        // warnings (see `formatWarning`) or API errors, never as EPF-side
+        // rejections or silent downgrades.
         switch (providerConfig.sdk) {
-            case ProviderSDKEnum.OpenAI: {
-                // The configured level always passes through verbatim,
-                // including "max", which the latest GPT models support on
-                // both Chat Completions and Responses. A custom endpoint
-                // uses the OpenAI-compatible chat provider, which sends
-                // `reasoning_effort` as a free-form string for any model id,
-                // so the endpoint decides which levels it accepts. An empty
-                // endpoint keeps the official provider's model-id detection
-                // so non-reasoning models (gpt-4o, gpt-4.1, ...) do not
-                // receive a `reasoning` field the API rejects with a 400;
-                // the pinned SDK recognizes only o*/gpt-5* ids there, so
-                // newer families (gpt-6*) need `openai-responses` below.
-                // Settings the SDK drops for a model surface as warnings
-                // (see `formatWarning`); an unsupported level/model pairing
-                // fails at the API instead of being silently downgraded.
-                return { openai: { reasoningEffort: modelSettings.reasoning_effort } };
-            }
+            case ProviderSDKEnum.OpenAI:
+            case ProviderSDKEnum.Anthropic:
+            case ProviderSDKEnum.Google:
+                return {};
             case ProviderSDKEnum.OpenAIResponses: {
                 // Responses endpoints are stateless unless they implement
                 // OpenAI's storage. OpenRouter requires `store: false` and
@@ -178,31 +180,22 @@ export class LlmClient {
                 // assistant items instead of `item_reference`s.
                 //
                 // `forceReasoning` is unconditional: choosing this dialect is
-                // the opt-in to a reasoning endpoint, so `reasoning.effort`
-                // must be sent for model ids the SDK does not recognize
-                // (OpenRouter slugs such as `meta/muse-ember-1.1:free`, or a
-                // future model family on api.openai.com) instead of being
-                // silently dropped. As with OpenAI's reasoning models the SDK
-                // omits `temperature`/`top_p`. The configured level passes
-                // through verbatim everywhere, including "max".
+                // the opt-in to a reasoning endpoint, so the mapped effort
+                // must be sent for model ids the SDK does not recognize as
+                // reasoning models (OpenRouter slugs such as
+                // `meta/muse-ember-1.1:free`) instead of being dropped. As
+                // with OpenAI's reasoning models the SDK omits
+                // `temperature`/`top_p`. `reasoningSummary: "auto"` is set
+                // explicitly because the Responses provider otherwise
+                // defaults summaries to "detailed" when reasoning is set.
                 return {
                     openai: {
-                        reasoningEffort: modelSettings.reasoning_effort,
                         reasoningSummary: "auto",
                         store: false,
                         forceReasoning: true,
                     },
                 };
             }
-            case ProviderSDKEnum.Anthropic:
-                // The installed Anthropic SDK accepts every configured level,
-                // including "max", so the effort passes through verbatim.
-                return { anthropic: { effort: modelSettings.reasoning_effort } };
-            case ProviderSDKEnum.Google:
-                if (modelSettings.reasoning_effort === "xhigh" || modelSettings.reasoning_effort === "max") {
-                    throw new Error(`Google provider does not support reasoning_effort "${modelSettings.reasoning_effort}"; use "low", "medium", or "high"`);
-                }
-                return { google: { thinkingConfig: { thinkingLevel: modelSettings.reasoning_effort } } };
         }
     }
 
@@ -223,7 +216,8 @@ export class LlmClient {
             modelSettings,
             providerConfig,
             languageModel: provider(modelSettings.model_name),
-            providerOptions: this.buildProviderOptions(modelSettings, providerConfig),
+            providerOptions: this.buildProviderOptions(providerConfig),
+            reasoning: modelSettings.reasoning_effort as ReasoningLevel,
         };
     }
 
@@ -320,7 +314,8 @@ export class LlmClient {
             try {
                 const result = await generateText({
                     model: context.languageModel,
-                    system: systemPrompt,
+                    instructions: systemPrompt,
+                    reasoning: context.reasoning,
                     messages: requestMessages,
                     maxOutputTokens: modelSettings.max_completion_tokens,
                     temperature: modelSettings.temperature,
@@ -346,7 +341,7 @@ export class LlmClient {
                     latencyMs,
                     attempt + 1,
                 );
-                const responseMessages = result.response.messages as ModelMessage[];
+                const responseMessages = result.responseMessages as ModelMessage[];
                 if (text.length === 0) {
                     warn(`Empty completion on attempt ${attemptLabel}`);
                     if (attempt < maxRetries) {
@@ -406,9 +401,6 @@ export class LlmClient {
         const maxRetries = modelSettings.max_retries;
         const retryDelayMs = modelSettings.retry_delay_ms;
         const totalAttempts = maxRetries + 1;
-        const requestMessages = context.providerConfig.sdk === ProviderSDKEnum.OpenAIResponses
-            ? ensureAssistantItemIds(messages)
-            : messages;
 
         let partialText = "";
         let partialReasoning = "";
@@ -430,8 +422,9 @@ export class LlmClient {
             try {
                 const result = streamText({
                     model: context.languageModel,
-                    system: systemPrompt,
-                    messages: requestMessages,
+                    instructions: systemPrompt,
+                    reasoning: context.reasoning,
+                    messages,
                     maxOutputTokens: modelSettings.max_completion_tokens,
                     temperature: modelSettings.temperature,
                     topP: modelSettings.top_p,
@@ -443,7 +436,7 @@ export class LlmClient {
                     abortSignal: signal,
                 });
 
-                for await (const part of result.fullStream) {
+                for await (const part of result.stream) {
                     switch (part.type) {
                         case "text-delta":
                             partialText += part.text;
@@ -464,8 +457,8 @@ export class LlmClient {
                     }
                 }
 
-                const [response, usage, finishReason, warnings] = await Promise.all([
-                    result.response,
+                const [responseMessages, usage, finishReason, warnings] = await Promise.all([
+                    result.responseMessages,
                     result.usage,
                     result.finishReason,
                     result.warnings,
@@ -480,7 +473,7 @@ export class LlmClient {
                     status: "succeeded",
                     text: partialText,
                     reasoning: partialReasoning,
-                    responseMessages: response.messages as ModelMessage[],
+                    responseMessages: responseMessages as ModelMessage[],
                     metrics: this.buildMetrics(model, modelSettings, usage, finishReason, latencyMs, attempt + 1),
                 };
             } catch (error) {
@@ -544,58 +537,11 @@ export function normalizeResponsesEndpoint(endpoint: string): string {
 }
 
 /**
- * Stateless Responses endpoints accept complete assistant message items, not
- * references into server-side storage. The OpenAI provider keeps real item ids
- * for its own output; partial messages (a failed stream) and sessions recorded
- * by another provider have none, so give them a stable synthetic id. Without
- * one, the SDK emits an easy-input assistant message whose `output_text`
- * content stateless implementations such as OpenRouter reject.
- */
-function ensureAssistantItemIds(messages: ModelMessage[]): ModelMessage[] {
-    return messages.map((message, messageIndex) => {
-        if (message.role !== "assistant" || typeof message.content === "string") {
-            return message;
-        }
-        let changed = false;
-        const content = message.content.map((part) => {
-            if (part.type !== "text") {
-                return part;
-            }
-            const currentItemID = part.providerOptions?.["openai"]?.["itemId"];
-            if (typeof currentItemID === "string" && currentItemID.length > 0) {
-                return part;
-            }
-            changed = true;
-            return {
-                ...part,
-                providerOptions: {
-                    ...part.providerOptions,
-                    openai: {
-                        ...part.providerOptions?.["openai"],
-                        itemId: syntheticItemID(messageIndex, part.text),
-                    },
-                },
-            } as typeof part;
-        });
-        return changed ? { ...message, content } : message;
-    });
-}
-
-/** Stable id for an assistant message the provider did not assign one to. */
-function syntheticItemID(messageIndex: number, text: string): string {
-    let hash = 0x811c9dc5;
-    for (let index = 0; index < text.length; index++) {
-        hash ^= text.charCodeAt(index);
-        hash = Math.imul(hash, 0x01000193) >>> 0;
-    }
-    return `msg_epf_${messageIndex}_${hash.toString(16)}`;
-}
-
-/**
- * Render one AI SDK call warning for the warn sink. The SDK drops settings
- * a provider or model does not support (e.g. `reasoningEffort` for a model
- * id its detection does not recognize) and reports them only here and as a
- * console warning, so surfacing them keeps such drops visible in EPF logs.
+ * Render one AI SDK call warning for the warn sink. The SDK drops or maps
+ * settings a provider or model does not support (e.g. a reasoning level
+ * rounded down for a model that does not offer it) and reports them only
+ * here and as a console warning, so surfacing them keeps such adjustments
+ * visible in EPF logs.
  */
 function formatWarning(warning: CallWarning): string {
     switch (warning.type) {
@@ -603,6 +549,8 @@ function formatWarning(warning: CallWarning): string {
             return `unsupported feature "${warning.feature}"${warning.details ? ` — ${warning.details}` : ""}`;
         case "compatibility":
             return `compatibility feature "${warning.feature}"${warning.details ? ` — ${warning.details}` : ""}`;
+        case "deprecated":
+            return `deprecated setting "${warning.setting}" — ${warning.message}`;
         case "other":
             return warning.message;
     }

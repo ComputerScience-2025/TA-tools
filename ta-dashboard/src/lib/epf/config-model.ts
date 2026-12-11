@@ -192,6 +192,10 @@ const FIELD_HELP: { pattern: string; help: string }[] = [
 		help: "OpenAI uses Chat Completions for a custom endpoint (Responses only for api.openai.com). OpenAI Responses forces POST {endpoint}/responses, for endpoints such as OpenRouter's /api/v1/responses; reasoning effort is sent for any model id."
 	},
 	{
+		pattern: "llm.models.*.reasoning_effort",
+		help: "Reasoning level handed to the provider SDK, which maps it to whatever the model supports (common: none, minimal, low, medium, high, xhigh, max). Levels a model does not offer are rounded by the SDK with a warning, never rejected here."
+	},
+	{
 		pattern: "analysis_workflows.*.model",
 		help: "Must name a model defined under LLM → Models."
 	},

@@ -38,6 +38,18 @@ describe("config form descriptors", () => {
         expect(seed?.hasDefault).toBe(false);
     });
 
+    test("offers reasoning effort presets without closing the value set", () => {
+        const descriptor = root();
+        const effort = findDescriptor(descriptor, ["llm", "models", "demo", "reasoning_effort"]);
+        expect(effort?.kind).toBe("string");
+        expect(effort?.suggestions).toEqual(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
+        // A value outside the presets still round-trips: suggestions are
+        // editor presets only, and the schema accepts any non-empty string.
+        const document = createDefaultDocument();
+        setAtPath(document, ["llm", "models", "general_analysis", "reasoning_effort"], "ultra");
+        expect(getAtPath(document, ["llm", "models", "general_analysis", "reasoning_effort"])).toBe("ultra");
+    });
+
     test("describes records and nested arrays", () => {
         const descriptor = root();
         const providers = findDescriptor(descriptor, ["llm", "providers"]);
