@@ -1,12 +1,12 @@
 import parse from "csv-simple-parser";
 
-import {RosterCreator} from "./helper/roster-internal";
+import {RosterCreator} from "./helper/roster-internal.ts";
 import {extractNameFromParts, extractUserNameFromEmail} from "./helper/extract";
 
 const defaultRosterFile = "canvas.csv";
 
 
-async function convertCanvasGradebookToRoster(sourceFilename: string, section: string) {
+async function convertCanvasGradebookToRoster(sourceFilename: string, courseName: string, section: string) {
     let file = Bun.file(sourceFilename);
     if (!await file.exists()) {
         throw new Error(`Roster file "${sourceFilename}" does not exist`);
@@ -19,7 +19,7 @@ async function convertCanvasGradebookToRoster(sourceFilename: string, section: s
     
     console.log(csv);
     
-    let rosterCreator = new RosterCreator(`${sourceFilename}.json`, section);
+    let rosterCreator = new RosterCreator(`${sourceFilename}.json`, courseName, section);
     for (const row of csv) {
         if (!("SIS Login ID" in row) || !("Student" in row) || !("ID" in row)) {
                console.error(`Invalid row: ${JSON.stringify(row)}`);
@@ -52,9 +52,10 @@ async function main() {
     }
     
     let rosterFileName = prompt(`Enter the path to the roster file (default "${defaultRosterFile}"): `) ?? defaultRosterFile;
+    let courseName = prompt("Enter the course name: ") ?? "default";
     let section = prompt("Enter the section name: ") ?? "default";
-    
-    convertCanvasGradebookToRoster(rosterFileName, section);
+
+    await convertCanvasGradebookToRoster(rosterFileName, courseName, section);
 }
 
 main().then(r => void 0);

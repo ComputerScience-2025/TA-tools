@@ -4,7 +4,7 @@ import * as path from "node:path";
 import git from "isomorphic-git";
 import http from "isomorphic-git/http/web";
 
-import { askForInternalRosterFile } from "./helper/roster-internal.ts";
+import { askForInternalRosterFile, getSectionName } from "./helper/roster-internal.ts";
 import { Config } from "./helper/config.ts";
 
 console.log("Uploading base files to repositories...");
@@ -15,11 +15,13 @@ console.log(`Loaded roster with ${roster.students.length} students`);
 
 // Display roster information
 console.log("\n=== Roster Preview ===");
+console.log(`Course: ${roster.courseName}`);
+console.log(`Section: ${getSectionName(roster)}`);
 console.log(`Total students: ${roster.students.length}`);
 if (roster.students.length > 0) {
     console.log("\nFirst few entries:");
     roster.students.slice(0, 3).forEach((student, index) => {
-        console.log(`  ${index + 1}. ${student.fullName} (${student.userName}) - Section: ${student.section}`);
+        console.log(`  ${index + 1}. ${student.fullName} (${student.userName})`);
     });
     if (roster.students.length > 3) {
         console.log(`  ... and ${roster.students.length - 3} more students`);

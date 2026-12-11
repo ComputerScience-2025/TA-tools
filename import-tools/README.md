@@ -8,10 +8,17 @@ bun install
 ```
 
 ## Setup for Each Quarter
-Parse Canvas' roster
+Each `roster.json` covers a single course and section: it carries a top-level `courseName`, and every student row carries the same `section`. Scripts only ask for the roster file — the course and section come from it.
+
+Parse Canvas' roster (prompts for the course name and section once, when creating the file)
 For `section` use the format "25Fall-01"
 ```bash
 bun run roster-convert
+```
+
+Older roster files without a top-level `courseName` are rejected by every script. Migrate such a file in place, once (the course is derived from the students' repository URLs when present):
+```bash
+bun run roster-migrate
 ```
 
 To create repositories from class roster:
@@ -36,7 +43,7 @@ To ping the read-only collaborators of each student repository after a review is
 bun run notify-review
 ```
 
-The tool prompts for the roster file, course name, section name, and assignment name, then scans every roster repository for:
+The tool prompts for the roster file and assignment name, then scans every roster repository for:
 
 1. The PR whose head branch (or `Assignment: <name>` title) matches the assignment.
 2. At least one submitted (non-`PENDING`) review on that PR.

@@ -26,8 +26,11 @@ Scripts (run via `bun run <name>` in `import-tools/`):
 - `upload-base-files` — push starter code to main branch (via isomorphic-git)
 - `close-prs` — bulk-close PRs matching a title filter
 - `roster-convert` — parse Canvas CSV roster → internal `roster.json`
+- `roster-migrate` — one-time in-place migration of an older `roster.json` to the current schema
 - `roster-export` — export roster with repo links for spreadsheets
 - `make-dummy-files` — generate placeholder submission files per student
+
+A `roster.json` covers a single course and section: top-level `courseName` plus the same per-student `section` on every row. Scripts ask only for the roster file (course/section are read from it, except `roster-convert`, which prompts once when creating the file); the strict loader in `helper/roster-internal.ts` rejects older files without `courseName` or with mixed sections — run `roster-migrate` on those instead of auto-migrating in the loader.
 
 Key dependencies: `octokit` (GitHub API), `isomorphic-git`, `csv-simple-parser`.
 

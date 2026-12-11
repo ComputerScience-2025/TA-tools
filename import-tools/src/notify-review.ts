@@ -1,6 +1,5 @@
 import {Config} from "./helper/config.ts";
-import {Naming} from "./helper/naming.ts";
-import {askForInternalRosterFile} from "./helper/roster-internal.ts";
+import {askForInternalRosterFile, getSectionName, repositoryRefForStudent} from "./helper/roster-internal.ts";
 import type {RosterStudentEntry} from "./helper/roster-internal.ts";
 import {
     buildReviewPingComment,
@@ -42,8 +41,6 @@ console.log("Notifying read-only collaborators that a review is available...");
 
 let roster = await askForInternalRosterFile();
 let organization = Config.GitHub.organizationName();
-let courseName = prompt("Enter the course name: ") ?? "YOU_FORGOT_TO_ENTER_A_COURSE_NAME";
-let sectionName = prompt("Enter the section name: ") ?? "YOU_FORGOT_TO_ENTER_A_SECTION_NAME";
 let assignmentName = (prompt("Enter the assignment name (PR branch/title): ") ?? "").trim();
 if (!assignmentName) {
     console.error("No assignment name provided. Exiting...");
@@ -69,27 +66,6 @@ function describeError(error: unknown): string {
         return error.message;
     }
     return String(error);
-}
-
-function resolveRepository(student: RosterStudentEntry, org: string, course: string, section: string): RepositoryRef {
-    if (student.repoURL) {
-        let match = student.repoURL.match(/github\.com\/([^/]+)\/([^/#?]+)/i);
-        if (match) {
-            return {
-                owner: match[1],
-                name: match[2].replace(/\.git$/i, ""),
-            };
-        }
-    }
-
-    // Fall back to the naming convention when the roster has no repo URL.
-    let repoName = Naming.makeRepositoryName({
-        courseName: course,
-        sectionName: section,
-        personName: student.userName,
-        personID: student.id,
-    });
-    return {owner: org, name: repoName};
 }
 
 async function listPullRequests(repository: RepositoryRef): Promise<PullRequestSummary[]> {
@@ -207,7 +183,7 @@ function skippedResult(student: RosterStudentEntry, repository: RepositoryRef, r
 }
 
 async function scanStudent(student: RosterStudentEntry): Promise<ScanResult> {
-    let repository = resolveRepository(student, organization, courseName, sectionName);
+    let repository = repositoryRefForStudent(student, roster.courseName, organization);
 
     try {
         let pullRequests = await listPullRequests(repository);
@@ -263,7 +239,7 @@ function formatRepository(repository: RepositoryRef): string {
 
 function printPlan(results: ScanResult[], ready: ScanResult[]) {
     console.log("\n=== Review ping plan ===");
-    console.log(`Org: ${organization}  Course: ${courseName}  Section: ${sectionName}  Assignment: ${assignmentName}`);
+    console.log(`Org: ${organization}  Course: ${roster.courseName}  Section: ${getSectionName(roster)}  Assignment: ${assignmentName}`);
     console.log(`Team-based access included: ${includeTeams ? "yes" : "no"}`);
 
     if (ready.length) {
@@ -297,7 +273,7 @@ let results: ScanResult[] = [];
 let scannedRepositories = new Set<string>();
 
 for (let student of roster.students) {
-    let repository = resolveRepository(student, organization, courseName, sectionName);
+    let repository = repositoryRefForStudent(student, roster.courseName, organization);
     let repositoryKey = formatRepository(repository).toLowerCase();
     if (scannedRepositories.has(repositoryKey)) {
         results.push(skippedResult(student, repository, "duplicate roster entry"));

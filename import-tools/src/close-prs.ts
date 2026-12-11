@@ -1,16 +1,14 @@
 import {octokit} from "./helper/service.ts";
 import {Config} from "./helper/config.ts";
-import {Naming} from "./helper/naming.ts";
+import {askForInternalRosterFile, getSectionName, repositoryNameForStudent} from "./helper/roster-internal.ts";
 
 
 console.log("Closing Pull Requests in batch...");
 
-let courseName = prompt("Enter the course name: ") ?? "YOU_FORGOT_TO_ENTER_A_COURSE_NAME";
-let sectionName = prompt("Enter the section name: ") ?? "YOU_FORGOT_TO_ENTER_A_SECTION_NAME";
+let roster = await askForInternalRosterFile();
 let titleFilter = prompt("Enter the string to search for in PR titles: ") ?? "";
-let repoPrefix = Naming.repositoryNamePrefix({courseName, sectionName});
 
-console.log(`Course: ${courseName}, Section: ${sectionName}, Repo Prefix: ${repoPrefix}`);
+console.log(`Course: ${roster.courseName}, Section: ${getSectionName(roster)}`);
 console.log(`Will close PRs containing: "${titleFilter}"`);
 
 const confirmClose = prompt("Are you sure you want to close these PRs? (yes/no): ");
@@ -19,27 +17,21 @@ if (confirmClose?.toLowerCase() !== "yes") {
     process.exit(0);
 }
 
-console.log("Getting repositories...");
-let repos = await octokit.request("GET /orgs/{org}/repos", {
-    org: Config.GitHub.organizationName(),
-    per_page: 100, // TODO: pagination
-    direction: "desc",
-});
-
-let targetRepos = repos.data.filter(repo => repo.name.startsWith(repoPrefix));
-console.log(`Found ${targetRepos.length} repositories matching prefix: ${repoPrefix}`);
+console.log("Getting repositories from roster...");
+let targetRepos = [...new Set(roster.students.map(student => repositoryNameForStudent(student, roster.courseName)))];
+console.log(`Found ${targetRepos.length} repositories in roster (course: ${roster.courseName}, section: ${getSectionName(roster)})`);
 
 let closedCount = 0;
 let totalPRsFound = 0;
 
-for (let repo of targetRepos) {
-    console.log(`\nProcessing repository: ${repo.name}`);
-    
+for (let repoName of targetRepos) {
+    console.log(`\nProcessing repository: ${repoName}`);
+
     try {
         // Get all open pull requests for this repository
         const { data: pullRequests } = await octokit.rest.pulls.list({
             owner: Config.GitHub.organizationName(),
-            repo: repo.name,
+            repo: repoName,
             state: "open",
             per_page: 100,
         });
@@ -65,7 +57,7 @@ for (let repo of targetRepos) {
             
             await octokit.rest.pulls.update({
                 owner: Config.GitHub.organizationName(),
-                repo: repo.name,
+                repo: repoName,
                 pull_number: pr.number,
                 state: "closed",
             });
@@ -74,7 +66,7 @@ for (let repo of targetRepos) {
             closedCount++;
         }
     } catch (error) {
-        console.error(`  Error processing repository ${repo.name}:`, error);
+        console.error(`  Error processing repository ${repoName}:`, error);
     }
 }
 

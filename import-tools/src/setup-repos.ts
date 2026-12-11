@@ -1,5 +1,4 @@
-import {askForInternalRosterFile, RosterCreator} from "./helper/roster-internal.ts";
-import {Naming} from "./helper/naming.ts";
+import {askForInternalRosterFile, getSectionName, repositoryNameForStudent, RosterCreator} from "./helper/roster-internal.ts";
 import {octokit, OctokitRequestError} from "./helper/service.ts";
 import {Config} from "./helper/config.ts";
 import {sleep} from "./helper/sleep.ts";
@@ -10,9 +9,7 @@ let roster = await askForInternalRosterFile();
 console.log(roster);
 
 let organization = Config.GitHub.organizationName();
-let courseName = prompt("Enter the course name: ") ?? "YOU_FORGOT_TO_ENTER_A_COURSE_NAME";
-let sectionName = prompt("Enter the section name: ") ?? "YOU_FORGOT_TO_ENTER_A_SECTION_NAME";
-console.log(`Org: "${organization}" Course name: "${courseName}", section name: "${sectionName}"`);
+console.log(`Org: "${organization}" Course name: "${roster.courseName}", section name: "${getSectionName(roster)}"`);
 let confirmation = prompt("Is this correct? (yes/no): ");
 if (confirmation !== "yes") {
     console.log("Exiting...");
@@ -20,11 +17,11 @@ if (confirmation !== "yes") {
 }
 
 // Create a RosterCreator instance to save updates
-let rosterCreator = new RosterCreator("roster_updated.json", sectionName);
+let rosterCreator = new RosterCreator("roster_updated.json", roster.courseName, getSectionName(roster));
 
 for (let student of roster.students) {
     console.log(`Student: ${student.fullName} (${student.userName})`);
-    let repoName = Naming.makeRepositoryName({courseName, sectionName, personName: student.userName, personID: student.id});
+    let repoName = repositoryNameForStudent(student, roster.courseName);
     let repoExists = true;
 
     try {
@@ -46,6 +43,7 @@ for (let student of roster.students) {
 
     if (repoExists) {
         console.log(`Repository "${repoName}" already exists`);
+        rosterCreator.addStudent(student);
         continue;
     }
 

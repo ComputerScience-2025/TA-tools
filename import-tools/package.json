@@ -12,6 +12,7 @@
     "notify-review": "bun run src/notify-review.ts",
     "test-filename-parser": "bun run src/test-filename-parser.ts",
     "roster-convert": "bun run src/roster-convert.ts",
+    "roster-migrate": "bun run src/roster-migrate.ts",
     "roster-export": "bun run src/roster-export.ts"
   },
   "devDependencies": {

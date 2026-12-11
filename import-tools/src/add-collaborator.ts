@@ -1,7 +1,6 @@
-import {askForInternalRosterFile} from "./helper/roster-internal.ts";
+import {askForInternalRosterFile, getSectionName, repositoryNameForStudent} from "./helper/roster-internal.ts";
 import {Config} from "./helper/config.ts";
 import {octokit} from "./helper/service.ts";
-import {Naming} from "./helper/naming.ts";
 
 
 enum InviteeType {
@@ -16,12 +15,10 @@ let roster = await askForInternalRosterFile();
 console.log(roster);
 
 let organization = Config.GitHub.organizationName();
-let courseName = prompt("Enter the course name: ") ?? "YOU_FORGOT_TO_ENTER_A_COURSE_NAME";
-let sectionName = prompt("Enter the section name: ") ?? "YOU_FORGOT_TO_ENTER_A_SECTION_NAME";
 let collaboratorType = prompt("Enter the collaborator type (user/team): ") ?? "user";
 let collaboratorName = prompt("Enter the collaborator's GitHub username: ") ?? "YOU_FORGOT_TO_ENTER_A_GITHUB_USERNAME";
 let collaboratorRole = prompt("Enter the collaborator's role (pull/triage/push/maintain/admin): ") ?? "pull";
-console.log(`Org: "${organization}" Course name: "${courseName}", section name: "${sectionName}", collaborator: "${collaboratorName}", role: "${collaboratorRole}"`);
+console.log(`Org: "${organization}" Course name: "${roster.courseName}", section name: "${getSectionName(roster)}", collaborator: "${collaboratorName}", role: "${collaboratorRole}"`);
 
 let confirmation = prompt("Is this correct? (yes/no): ");
 if (confirmation !== "yes") {
@@ -31,7 +28,7 @@ if (confirmation !== "yes") {
 
 for (let student of roster.students) {
     console.log(`Student: ${student.fullName} (${student.userName})`);
-    let repoName = Naming.makeRepositoryName({courseName, sectionName, personName: student.userName, personID: student.id});
+    let repoName = repositoryNameForStudent(student, roster.courseName);
     
     switch (collaboratorType) {
         case InviteeType.User:

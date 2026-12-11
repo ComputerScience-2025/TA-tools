@@ -3,18 +3,16 @@ import {Glob} from "bun";
 import {CanvasHelper} from "./helper/canvas.ts";
 import {octokit} from "./helper/service.ts";
 import {Config} from "./helper/config.ts";
-import {Naming} from "./helper/naming.ts";
+import {askForInternalRosterFile, getSectionName, repositoryNameForStudent} from "./helper/roster-internal.ts";
 import {sleep} from "./helper/sleep.ts";
 
 
 console.log("Uploading files to repositories...");
 console.log(`Input directory: ${Config.submissionInputDirectory}`);
+let roster = await askForInternalRosterFile();
 let skipIfBranchExistsInput = prompt("Skip upload if branch already exists? (yes/no): ") ?? "no";
-let courseName = prompt("Enter the course name: ") ?? "YOU_FORGOT_TO_ENTER_A_COURSE_NAME";
-let sectionName = prompt("Enter the section name: ") ?? "YOU_FORGOT_TO_ENTER_A_SECTION_NAME";
 let assignmentName = prompt("Enter the assignment name: ") ?? "YOU_FORGOT_TO_ENTER_AN_ASSIGNMENT_NAME";
-let repoPrefix = Naming.repositoryNamePrefix({courseName, sectionName});
-console.log(`Course: ${courseName}, Section: ${sectionName}, Assignment: ${assignmentName}, Repo Prefix: ${repoPrefix}`);
+console.log(`Course: ${roster.courseName}, Section: ${getSectionName(roster)}, Assignment: ${assignmentName}, Students: ${roster.students.length}`);
 let skipIfBranchExists = skipIfBranchExistsInput.toLowerCase() === "yes";
 
 let files = new Map<string, {fullFN: string, actualFN: string}[]>();
@@ -38,18 +36,10 @@ for await (const filepath of new Glob(`${Config.submissionInputDirectory}/*`).sc
 
 console.log(files);
 
-console.log("Getting repositories...");
+console.log("Getting repositories from roster...");
 let repoMap = new Map<string, string>();
-let repos = await octokit.request("GET /orgs/{org}/repos", {
-    org: Config.GitHub.organizationName(),
-    per_page: 100, // TODO: pagination
-    direction: "desc",
-});
-for (let repo of repos.data) {
-    if (repo.name.startsWith(repoPrefix)) {
-        let repoNameParsed = Naming.parseRepositoryName(repo.name);
-        repoMap.set(repoNameParsed.personID, repo.name);
-    }
+for (let student of roster.students) {
+    repoMap.set(student.id, repositoryNameForStudent(student, roster.courseName));
 }
 
 let processedCount = 0;
