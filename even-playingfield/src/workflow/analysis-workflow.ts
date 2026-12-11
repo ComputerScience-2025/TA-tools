@@ -1,4 +1,4 @@
-import { scanGlob } from "../platform/glob.ts";
+import { createGlobMatcher, scanGlob } from "../platform/glob.ts";
 import { joinPath } from "../platform/path.ts";
 import { FilePayloadGenerator } from "../util/file-payload.ts";
 import { resolveOutputFilename } from "../util/output-filename.ts";
@@ -46,15 +46,17 @@ export async function executeAnalysisWorkflow(workflow: AnalysisWorkflow, runNum
     let allFiles = (
         await Promise.all(
             workflow.input_files_searches.map(async (fileSearch) => {
-                const fileExclusionsSet = new Set(fileSearch.excluded_files);
+                const isExcluded = createGlobMatcher(fileSearch.excluded_files);
                 const matches: string[] = [];
+                const excludedFiles: string[] = [];
                 for (const relativePath of await scanGlob(deps.fs, fileSearch.file_glob, fileSearch.search_directory)) {
-                    if (fileExclusionsSet.has(relativePath)) {
-                        log(`Excluding file: ${relativePath}`);
+                    if (isExcluded(relativePath)) {
+                        excludedFiles.push(joinPath(fileSearch.search_directory, relativePath));
                         continue;
                     }
                     matches.push(joinPath(fileSearch.search_directory, relativePath));
                 }
+                log(`Excluded ${excludedFiles.length} files for search: ${fileSearch.file_glob} in ${fileSearch.search_directory}`, excludedFiles);
                 log(`Found ${matches.length} files for search: ${fileSearch.file_glob} in ${fileSearch.search_directory}`, matches);
                 return matches;
             })

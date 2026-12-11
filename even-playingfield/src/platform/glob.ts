@@ -102,6 +102,17 @@ function hasTopLevelComma(body: string): boolean {
     return false;
 }
 
+/**
+ * Compile patterns into a predicate over paths relative to a search
+ * directory — the shape {@link scanGlob} returns. Matching here keeps
+ * exclusions on exactly the same terms as `file_glob`: brace groups are
+ * normalized the same way, and `*` does not cross `/`, so `*Test*.cs`
+ * excludes only this directory while its recursive form excludes at any depth.
+ */
+export function createGlobMatcher(patterns: readonly string[]): (path: string) => boolean {
+    const matchers = patterns.map((pattern) => picomatch(normalizeBraceGroups(pattern), { dot: false }));
+    return (path: string) => matchers.some((isMatch) => isMatch(path));
+}
 
 export type ScanGlobOptions = {
     /** Include dot-prefixed files and directories (default false, as Bun.Glob). */

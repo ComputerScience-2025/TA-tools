@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
-import { normalizeBraceGroups, scanGlob } from "./glob.ts";
+import { createGlobMatcher, normalizeBraceGroups, scanGlob } from "./glob.ts";
 import { toPosixPath } from "./path.ts";
 import { BunFileSystem } from "./bun/bun-fs.ts";
 
@@ -153,5 +153,41 @@ describe("scanGlob", () => {
                 `pattern: ${pattern} in ${searchDirectory}`,
             ).toEqual(await referenceGlob(pattern, searchDirectory));
         }
+    });
+});
+
+describe("createGlobMatcher", () => {
+    test("matches exact names literally", () => {
+        const isExcluded = createGlobMatcher(["Helper.cs"]);
+        expect(isExcluded("Helper.cs")).toBe(true);
+        expect(isExcluded("Helper.cpp")).toBe(false);
+        expect(isExcluded("nested/Helper.cs")).toBe(false);
+    });
+
+    test("anchors patterns to the search directory, like file_glob", () => {
+        // `*` does not cross `/`: a bare pattern is this directory only, and
+        // matching is case-sensitive.
+        const isExcluded = createGlobMatcher(["*Test*.cs", "*test*.cs"]);
+        expect(isExcluded("playerTest.cs")).toBe(true);
+        expect(isExcluded("playertest.cs")).toBe(true);
+        expect(isExcluded("player.cs")).toBe(false);
+        expect(isExcluded("nested/playerTest.cs")).toBe(false);
+    });
+
+    test("supports recursive and subdirectory patterns", () => {
+        expect(createGlobMatcher(["**/*Test*.cs"])("playerTest.cs")).toBe(true);
+        expect(createGlobMatcher(["**/*Test*.cs"])("nested/playerTest.cs")).toBe(true);
+        expect(createGlobMatcher(["nested/*Test*.cs"])("nested/playerTest.cs")).toBe(true);
+        expect(createGlobMatcher(["nested/*Test*.cs"])("playerTest.cs")).toBe(false);
+    });
+
+    test("expands brace groups like scanGlob", () => {
+        expect(createGlobMatcher(["*Test*.{cs}"])("playerTest.cs")).toBe(true);
+        expect(createGlobMatcher(["*.{cs,cpp}"])("main.cpp")).toBe(true);
+        expect(createGlobMatcher(["*.{cs,cpp}"])("main.h")).toBe(false);
+    });
+
+    test("excludes nothing without patterns", () => {
+        expect(createGlobMatcher([])("playerTest.cs")).toBe(false);
     });
 });

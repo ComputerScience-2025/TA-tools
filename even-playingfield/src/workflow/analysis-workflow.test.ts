@@ -112,8 +112,9 @@ async function buildDeps(
             },
         },
         logger: {
-            log: (level, message) => {
-                captured.push(`${level}: ${message}`);
+            log: (level, message, meta) => {
+                const data = meta?.data === undefined ? "" : ` ${JSON.stringify(meta.data)}`;
+                captured.push(`${level}: ${message}${data}`);
                 if (level === "warn") {
                     warnings.push(message);
                 }
@@ -153,17 +154,21 @@ describe("executeAnalysisWorkflow", () => {
         expect(result.outputs?.[0]?.filename).toBe(expectedName);
         expect(await fs.readText(expectedName)).toBe("## Review\n\nLooks fine.");
         expect(deps.outputViewer.getFileList().map((file) => file.name)).toEqual([expectedName]);
-        expect(captured.some((line) => line.includes("Excluding file: Helper.cs"))).toBe(true);
+        expect(captured.some((line) => line.includes("Excluded 1 files for search: *.cs in src") && line.includes("\"src/Helper.cs\""))).toBe(true);
+        expect(captured.some((line) => line.includes("Excluding file:"))).toBe(false);
     });
 
     test("fails without calling the model when nothing matches", async () => {
         const config = buildConfig();
         const { client, calls } = createFakeClient();
-        const { deps } = await buildDeps(config, client);
+        const { deps, captured } = await buildDeps(config, client);
 
         const workflow = { ...config.analysis_workflows[0]!, input_files_searches: [{ file_glob: "*.java", search_directory: "src", excluded_files: [] }] };
         const result = await executeAnalysisWorkflow(workflow, 1, deps);
 
+        // The excluded list is printed even when empty, so a debug read can
+        // tell "the filter matched nothing" from "the filter never ran".
+        expect(captured.some((line) => line.includes("Excluded 0 files for search: *.java in src"))).toBe(true);
         expect(result.status).toBe("failed");
         expect(result.error).toBe("No files found for workflow, skipping... Searched: *.java in src");
         expect(calls).toHaveLength(0);
@@ -187,6 +192,54 @@ describe("executeAnalysisWorkflow", () => {
         const payload = calls[0]!.content.map((part) => part.text).join("\n");
         expect(payload).toContain("Program.cs");
         expect(payload).not.toContain("Helper.cs");
+    });
+
+    test("excludes files by glob against the search-relative path", async () => {
+        // The reported shape: `*.cs` in a directory, excluding `*Test*.cs` /
+        // `*test*.cs` files sitting in that same directory. Exclusions are
+        // anchored like the include glob, so the nested test file stays.
+        const config = buildConfig();
+        const { client, calls } = createFakeClient();
+        const { deps, fs, captured } = await buildDeps(config, client);
+        await fs.writeText("src/ProgramTest.cs", "class ProgramTest {}");
+        await fs.writeText("src/programtest.cs", "class programtest {}");
+        await fs.writeText("src/nested/NestedTest.cs", "class NestedTest {}");
+
+        const workflow = {
+            ...config.analysis_workflows[0]!,
+            input_files_searches: [{ file_glob: "**/*.cs", search_directory: "src", excluded_files: ["*Test*.cs", "*test*.cs"] }],
+        };
+        const result = await executeAnalysisWorkflow(workflow, 1, deps);
+
+        expect(result.status).toBe("succeeded");
+        const payload = calls[0]!.content.map((part) => part.text).join("\n");
+        expect(payload).toContain("src/Program.cs");
+        expect(payload).toContain("src/Helper.cs");
+        expect(payload).toContain("src/nested/NestedTest.cs");
+        expect(payload).not.toContain("ProgramTest.cs");
+        expect(payload).not.toContain("programtest.cs");
+        expect(captured.some((line) => line.includes("Excluded 2 files for search: **/*.cs in src") && line.includes("\"src/ProgramTest.cs\"") && line.includes("\"src/programtest.cs\""))).toBe(true);
+    });
+
+    test("excludes test files at any depth with a recursive glob", async () => {
+        const config = buildConfig();
+        const { client, calls } = createFakeClient();
+        const { deps, fs, captured } = await buildDeps(config, client);
+        await fs.writeText("src/ProgramTest.cs", "class ProgramTest {}");
+        await fs.writeText("src/nested/NestedTest.cs", "class NestedTest {}");
+
+        const workflow = {
+            ...config.analysis_workflows[0]!,
+            input_files_searches: [{ file_glob: "**/*.cs", search_directory: "src", excluded_files: ["**/*Test*.cs"] }],
+        };
+        const result = await executeAnalysisWorkflow(workflow, 1, deps);
+
+        expect(result.status).toBe("succeeded");
+        const payload = calls[0]!.content.map((part) => part.text).join("\n");
+        expect(payload).toContain("src/Program.cs");
+        expect(payload).not.toContain("ProgramTest.cs");
+        expect(payload).not.toContain("NestedTest.cs");
+        expect(captured.some((line) => line.includes("Excluded 2 files for search: **/*.cs in src") && line.includes("\"src/nested/NestedTest.cs\""))).toBe(true);
     });
 
     test("reports model failures as a failed run", async () => {

@@ -212,7 +212,7 @@ const FIELD_HELP: { pattern: string; help: string }[] = [
 	},
 	{
 		pattern: "analysis_workflows.*.input_files_searches.*.excluded_files",
-		help: "Paths or globs to leave out of this search."
+		help: "Globs matched against paths relative to the search directory, same syntax as the file glob: *Test*.cs leaves out this directory only, **/*Test*.cs at any depth."
 	},
 	{
 		pattern: "testing_workflows.*.test_cases.*.work_directory",
