@@ -139,6 +139,7 @@ describe("LlmClient with an OpenAI-compatible endpoint", () => {
             expect(messageReasoning(result.responseMessages[0]!)).toBe("Let me think.");
             expect(stub.requests).toHaveLength(1);
             expect(stub.requests[0]!.body["stream"]).toBeUndefined();
+            expect(stub.requests[0]!.body["reasoning_effort"]).toBe("high");
         } finally {
             stub.restore();
         }
@@ -374,5 +375,155 @@ describe("LlmClient with a Responses API endpoint", () => {
         } finally {
             stub.restore();
         }
+    });
+});
+
+function createCustomClient(options: { sdk?: string; endpoint?: string; modelName?: string; effort?: string }): LlmClient {
+    const llm = LLMConfigSchema.parse({
+        providers: {
+            compat: {
+                sdk: options.sdk ?? "openai",
+                endpoint: options.endpoint ?? "https://compat.example/v1",
+                api_key: "test-key",
+                headers: {},
+            },
+        },
+        models: {
+            reasoner: {
+                provider: "compat",
+                model_name: options.modelName ?? "reasoner",
+                seed: 42,
+                max_retries: 0,
+                ...(options.effort ? { reasoning_effort: options.effort } : {}),
+            },
+        },
+        prompt_replacement: {},
+    });
+    return new LlmClient(llm);
+}
+
+function chatCompletionBody(): string {
+    return JSON.stringify({
+        id: "chatcmpl-9",
+        object: "chat.completion",
+        created: 1,
+        model: "reasoner",
+        choices: [{
+            index: 0,
+            message: { role: "assistant", content: "Answer", reasoning_content: "Let me think." },
+            finish_reason: "stop",
+        }],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+    });
+}
+
+describe("LlmClient reasoning effort dialects", () => {
+    test("passes \"max\" verbatim to a custom Chat endpoint", async () => {
+        const stub = stubFetch(() => new Response(chatCompletionBody(), { headers: { "content-type": "application/json" } }));
+        try {
+            const client = createCustomClient({ modelName: "z-ai/glm-5.3-flash", effort: "max" });
+            await client.generateCompletion(noop, noop, "reasoner", "Be brief.", "Hi");
+
+            expect(stub.requests).toHaveLength(1);
+            expect(stub.requests[0]!.url).toBe("https://compat.example/v1/chat/completions");
+            expect(stub.requests[0]!.body["reasoning_effort"]).toBe("max");
+        } finally {
+            stub.restore();
+        }
+    });
+
+    test("passes \"max\" verbatim on the official Responses path", async () => {
+        const stub = stubFetch(() => new Response(responsesCompletionBody(), {
+            headers: { "content-type": "application/json" },
+        }));
+        try {
+            const client = createCustomClient({ endpoint: "", modelName: "gpt-5", effort: "max" });
+            await client.generateCompletion(noop, noop, "reasoner", "Be brief.", "Hi");
+
+            expect(stub.requests[0]!.url).toBe("https://api.openai.com/v1/responses");
+            expect(stub.requests[0]!.body["reasoning"]).toEqual({ effort: "max" });
+        } finally {
+            stub.restore();
+        }
+    });
+
+    test("forces \"max\" for a GPT-6 model on an empty-endpoint Responses provider", async () => {
+        const stub = stubFetch(() => new Response(responsesCompletionBody(), {
+            headers: { "content-type": "application/json" },
+        }));
+        try {
+            // The pinned SDK's model-id detection does not recognize gpt-6*
+            // ids, so only the forced-reasoning dialect sends the effort.
+            const client = createCustomClient({ sdk: "openai-responses", endpoint: "", modelName: "gpt-6-astra", effort: "max" });
+            await client.generateCompletion(noop, noop, "reasoner", "Be brief.", "Hi");
+
+            expect(stub.requests[0]!.body["reasoning"]).toEqual({ effort: "max", summary: "auto" });
+            expect(stub.requests[0]!.body["temperature"]).toBeUndefined();
+        } finally {
+            stub.restore();
+        }
+    });
+
+    test("forces reasoning for an unrecognized slug on an empty-endpoint Responses provider", async () => {
+        const stub = stubFetch(() => new Response(responsesCompletionBody(), {
+            headers: { "content-type": "application/json" },
+        }));
+        try {
+            const client = createCustomClient({ sdk: "openai-responses", endpoint: "", modelName: "meta/muse-ember-1.1:free", effort: "high" });
+            await client.generateCompletion(noop, noop, "reasoner", "Be brief.", "Hi");
+
+            expect(stub.requests[0]!.body["reasoning"]).toEqual({ effort: "high", summary: "auto" });
+            expect(stub.requests[0]!.body["store"]).toBe(false);
+        } finally {
+            stub.restore();
+        }
+    });
+
+    test("surfaces the SDK warning when detection drops reasoning on the official OpenAI path", async () => {
+        const stub = stubFetch(() => new Response(responsesCompletionBody(), {
+            headers: { "content-type": "application/json" },
+        }));
+        try {
+            const warns: string[] = [];
+            const client = createCustomClient({ endpoint: "", modelName: "meta/muse-ember-1.1:free", effort: "high" });
+            await client.generateCompletion(noop, (message) => warns.push(message), "reasoner", "Be brief.", "Hi");
+
+            expect(stub.requests[0]!.body["reasoning"]).toBeUndefined();
+            expect(warns.join("\n")).toContain("reasoningEffort");
+        } finally {
+            stub.restore();
+        }
+    });
+
+    test("passes \"max\" through to Anthropic", async () => {
+        const payload = JSON.stringify({
+            id: "msg_1",
+            type: "message",
+            role: "assistant",
+            model: "claude-sonnet-4-5",
+            content: [{ type: "text", text: "Answer" }],
+            stop_reason: "end_turn",
+            usage: { input_tokens: 10, output_tokens: 5 },
+        });
+        const stub = stubFetch(() => new Response(payload, { headers: { "content-type": "application/json" } }));
+        try {
+            const client = createCustomClient({ sdk: "anthropic", endpoint: "", modelName: "claude-sonnet-4-5", effort: "max" });
+            await client.generateCompletion(noop, noop, "reasoner", "Be brief.", "Hi");
+
+            expect(stub.requests[0]!.body["output_config"]).toEqual({ effort: "max" });
+        } finally {
+            stub.restore();
+        }
+    });
+
+    test("rejects \"max\" for Google instead of sending an unsupported thinking level", async () => {
+        const client = createCustomClient({ sdk: "google", endpoint: "", modelName: "gemini-2.5-pro", effort: "max" });
+        let message = "";
+        try {
+            await client.generateCompletion(noop, noop, "reasoner", "Be brief.", "Hi");
+        } catch (error) {
+            message = error instanceof Error ? error.message : String(error);
+        }
+        expect(message).toContain("Google provider does not support reasoning_effort \"max\"");
     });
 });

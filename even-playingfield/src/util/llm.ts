@@ -1,4 +1,4 @@
-import { generateText, streamText, type JSONValue, type LanguageModel, type ModelMessage } from "ai";
+import { generateText, streamText, type CallWarning, type JSONValue, type LanguageModel, type ModelMessage } from "ai";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { createAnthropic } from "@ai-sdk/anthropic";
@@ -154,34 +154,53 @@ export class LlmClient {
         // Budget-based thinking (Anthropic thinking.budgetTokens / Google thinkingConfig.thinkingBudget)
         // is not supported because those models are considered old for this project.
         switch (providerConfig.sdk) {
-            case ProviderSDKEnum.OpenAI:
+            case ProviderSDKEnum.OpenAI: {
+                // The configured level always passes through verbatim,
+                // including "max", which the latest GPT models support on
+                // both Chat Completions and Responses. A custom endpoint
+                // uses the OpenAI-compatible chat provider, which sends
+                // `reasoning_effort` as a free-form string for any model id,
+                // so the endpoint decides which levels it accepts. An empty
+                // endpoint keeps the official provider's model-id detection
+                // so non-reasoning models (gpt-4o, gpt-4.1, ...) do not
+                // receive a `reasoning` field the API rejects with a 400;
+                // the pinned SDK recognizes only o*/gpt-5* ids there, so
+                // newer families (gpt-6*) need `openai-responses` below.
+                // Settings the SDK drops for a model surface as warnings
+                // (see `formatWarning`); an unsupported level/model pairing
+                // fails at the API instead of being silently downgraded.
                 return { openai: { reasoningEffort: modelSettings.reasoning_effort } };
-            case ProviderSDKEnum.OpenAIResponses:
+            }
+            case ProviderSDKEnum.OpenAIResponses: {
                 // Responses endpoints are stateless unless they implement
                 // OpenAI's storage. OpenRouter requires `store: false` and
                 // rejects stored state, and the SDK then replays complete
                 // assistant items instead of `item_reference`s.
                 //
-                // A custom endpoint is treated as a reasoning endpoint:
-                // `forceReasoning` sends `reasoning.effort` for model ids the
-                // SDK does not recognize (OpenRouter slugs such as
-                // `meta/muse-ember-1.1:free`), and as with OpenAI's reasoning
-                // models `temperature`/`top_p` are omitted. api.openai.com
-                // keeps the SDK's model-id detection so non-reasoning models
-                // still work.
+                // `forceReasoning` is unconditional: choosing this dialect is
+                // the opt-in to a reasoning endpoint, so `reasoning.effort`
+                // must be sent for model ids the SDK does not recognize
+                // (OpenRouter slugs such as `meta/muse-ember-1.1:free`, or a
+                // future model family on api.openai.com) instead of being
+                // silently dropped. As with OpenAI's reasoning models the SDK
+                // omits `temperature`/`top_p`. The configured level passes
+                // through verbatim everywhere, including "max".
                 return {
                     openai: {
                         reasoningEffort: modelSettings.reasoning_effort,
                         reasoningSummary: "auto",
                         store: false,
-                        ...(providerConfig.endpoint.trim().length > 0 ? { forceReasoning: true } : {}),
+                        forceReasoning: true,
                     },
                 };
+            }
             case ProviderSDKEnum.Anthropic:
+                // The installed Anthropic SDK accepts every configured level,
+                // including "max", so the effort passes through verbatim.
                 return { anthropic: { effort: modelSettings.reasoning_effort } };
             case ProviderSDKEnum.Google:
-                if (modelSettings.reasoning_effort === "xhigh") {
-                    throw new Error(`Google provider does not support reasoning_effort "xhigh"; use "low", "medium", or "high"`);
+                if (modelSettings.reasoning_effort === "xhigh" || modelSettings.reasoning_effort === "max") {
+                    throw new Error(`Google provider does not support reasoning_effort "${modelSettings.reasoning_effort}"; use "low", "medium", or "high"`);
                 }
                 return { google: { thinkingConfig: { thinkingLevel: modelSettings.reasoning_effort } } };
         }
@@ -314,6 +333,9 @@ export class LlmClient {
                 });
                 const latencyMs = Date.now() - startTime;
                 log(`Completion response received in ${latencyMs / 1000}s (attempt ${attemptLabel})`);
+                for (const warning of result.warnings ?? []) {
+                    warn(`AI SDK warning: ${formatWarning(warning)}`);
+                }
 
                 const text = result.text;
                 const metrics = this.buildMetrics(
@@ -442,13 +464,17 @@ export class LlmClient {
                     }
                 }
 
-                const [response, usage, finishReason] = await Promise.all([
+                const [response, usage, finishReason, warnings] = await Promise.all([
                     result.response,
                     result.usage,
                     result.finishReason,
+                    result.warnings,
                 ]);
                 const latencyMs = Date.now() - startTime;
                 log(`Stream finished in ${latencyMs / 1000}s (attempt ${attemptLabel})`);
+                for (const warning of warnings ?? []) {
+                    warn(`AI SDK warning: ${formatWarning(warning)}`);
+                }
 
                 return {
                     status: "succeeded",
@@ -563,6 +589,23 @@ function syntheticItemID(messageIndex: number, text: string): string {
         hash = Math.imul(hash, 0x01000193) >>> 0;
     }
     return `msg_epf_${messageIndex}_${hash.toString(16)}`;
+}
+
+/**
+ * Render one AI SDK call warning for the warn sink. The SDK drops settings
+ * a provider or model does not support (e.g. `reasoningEffort` for a model
+ * id its detection does not recognize) and reports them only here and as a
+ * console warning, so surfacing them keeps such drops visible in EPF logs.
+ */
+function formatWarning(warning: CallWarning): string {
+    switch (warning.type) {
+        case "unsupported":
+            return `unsupported feature "${warning.feature}"${warning.details ? ` — ${warning.details}` : ""}`;
+        case "compatibility":
+            return `compatibility feature "${warning.feature}"${warning.details ? ` — ${warning.details}` : ""}`;
+        case "other":
+            return warning.message;
+    }
 }
 
 async function delay(ms: number): Promise<void> {

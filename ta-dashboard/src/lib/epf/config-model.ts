@@ -101,6 +101,7 @@ const ENUM_LABELS: Record<string, string> = {
 	anthropic: "Anthropic",
 	google: "Google",
 	xhigh: "Extra high",
+	max: "Max",
 	none: "None",
 	diff: "Diff",
 	full: "Full",

@@ -49,7 +49,7 @@ export const ModelConfigSchema = z.object({
     top_p: z.number().min(0).max(1).default(1),
     frequency_penalty: z.number().min(-2).max(2).default(0),
     presence_penalty: z.number().min(-2).max(2).default(0),
-    reasoning_effort: z.enum(["low", "medium", "high", "xhigh"]).default("high"),
+    reasoning_effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("high"),
     max_retries: z.number().min(0).default(1),  // 0 for no retry
     retry_delay_ms: z.number().min(0).default(1000),
 });
