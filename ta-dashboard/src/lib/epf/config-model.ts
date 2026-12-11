@@ -1,3 +1,4 @@
+import { downloadFile } from "$lib/results/download.ts";
 import { basenamePath, isWithinPath, relativePath } from "$epf/platform/path.ts";
 import { describeOutputFilenamePlaceholders } from "$epf/util/output-filename.ts";
 import { editorDraftKey } from "$epf/util/editor-draft.ts";
@@ -447,15 +448,7 @@ export function duplicateArrayItemOverrides(
 }
 
 export function downloadTextFile(filename: string, text: string): void {
-	const blob = new Blob([text], { type: "application/toml;charset=utf-8" });
-	const url = URL.createObjectURL(blob);
-	const anchor = document.createElement("a");
-	anchor.href = url;
-	anchor.download = filename;
-	document.body.appendChild(anchor);
-	anchor.click();
-	anchor.remove();
-	setTimeout(() => URL.revokeObjectURL(url), 0);
+	downloadFile(filename, text);
 }
 
 export async function readTextFile(file: File): Promise<string> {

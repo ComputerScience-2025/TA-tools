@@ -3,6 +3,7 @@
 	import DOMPurify from "dompurify";
 
 	import { marked, preprocessMarkdown } from "$lib/marked-config";
+	import { downloadFile } from "$lib/results/download.ts";
 	import { enableMultilineTableCode, escapePipesInTableCode } from "$lib/stores";
 	import type { ResultFileEntry, ResultFileSource } from "$lib/results/file-sources";
 
@@ -21,6 +22,9 @@
 	let fileList = $state<ResultFileEntry[]>([]);
 	let selectedName = $state("");
 	let selectedType = $state<"markdown" | "text">("markdown");
+	// Markdown only: "rendered" goes through marked/DOMPurify, "raw" shows the
+	// file exactly as read, before any preprocessing.
+	let viewMode = $state<"rendered" | "raw">("rendered");
 	let fileContent = $state("");
 	let renderedHtml = $state("");
 	let fileLoadState = $state<LoadState>("idle");
@@ -115,6 +119,7 @@
 				// while other files may remain. Drop the stale content instead of
 				// showing a deleted file.
 				selectedName = "";
+				viewMode = "rendered";
 				fileContent = "";
 				renderedHtml = "";
 				fileLoadState = "idle";
@@ -133,6 +138,7 @@
 
 	const selectFile = async (name: string): Promise<void> => {
 		selectedName = name;
+		viewMode = "rendered";
 		try {
 			fileLoadState = "loading";
 			const content = await source.read(name);
@@ -145,6 +151,14 @@
 			fileErrorMessage = err instanceof Error ? err.message : "Failed to load the file";
 			fileContent = "";
 		}
+	};
+
+	/** Save the selected file exactly as read (independent of the view mode). */
+	const downloadSelected = (): void => {
+		if (selectedName.length === 0) {
+			return;
+		}
+		downloadFile(selectedName, fileContent);
 	};
 
 	onMount(() => {
@@ -229,13 +243,36 @@
 				</article>
 			{:else if fileLoadState === "ready"}
 				<div class="box" style="overflow-x: auto;">
-					<p class="has-text-weight-semibold is-family-monospace mb-3">
-						{selectedName}
-						{#if selectedModificationTime}
-							<span class="is-size-7 has-text-grey ml-2">{selectedModificationTime}</span>
-						{/if}
-					</p>
-					{#if selectedType === "markdown"}
+					<div class="is-flex is-justify-content-space-between is-align-items-center mb-3">
+						<p class="has-text-weight-semibold is-family-monospace mb-0">
+							{selectedName}
+							{#if selectedModificationTime}
+								<span class="is-size-7 has-text-grey ml-2">{selectedModificationTime}</span>
+							{/if}
+						</p>
+						<div class="buttons has-addons mb-0">
+							{#if selectedType === "markdown"}
+								<button
+									type="button"
+									class={"button is-small" + (viewMode === "rendered" ? " is-primary" : " is-light")}
+									aria-pressed={viewMode === "rendered"}
+									onclick={() => (viewMode = "rendered")}
+								>
+									Rendered
+								</button>
+								<button
+									type="button"
+									class={"button is-small" + (viewMode === "raw" ? " is-primary" : " is-light")}
+									aria-pressed={viewMode === "raw"}
+									onclick={() => (viewMode = "raw")}
+								>
+									Raw
+								</button>
+							{/if}
+							<button type="button" class="button is-small is-light" onclick={downloadSelected}>Download</button>
+						</div>
+					</div>
+					{#if selectedType === "markdown" && viewMode === "rendered"}
 						<div class="content">
 							{@html renderedHtml}
 						</div>
