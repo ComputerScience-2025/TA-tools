@@ -370,11 +370,8 @@ if ($noLineMethods.Count -gt 0) {
 
 if ($reportedBranches.Count -gt 0) {
     Write-Host "PARTIALLY COVERED BRANCHES (in functions with uncovered lines): $($reportedBranches.Count)" -ForegroundColor Yellow
-    foreach ($branchLine in (Format-BranchList @($reportedBranches | Select-Object -First 20))) {
+    foreach ($branchLine in (Format-BranchList $reportedBranches)) {
         Write-Host $branchLine -ForegroundColor Yellow
-    }
-    if ($reportedBranches.Count -gt 20) {
-        Write-Host "- ... and $($reportedBranches.Count - 20) more (see coverage-report/coverage-summary.txt)" -ForegroundColor Yellow
     }
     Write-Host ""
 }
@@ -462,13 +459,8 @@ $summaryContent += "- Branches: $branchesCovered / $branchesValid`n`n"
 
 if ($uncoveredMethods.Count -gt 0) {
     $summaryContent += "**⚠️ Uncovered Methods ($($uncoveredMethods.Count)):**`n"
-    $displayCount = [Math]::Min(20, $uncoveredMethods.Count)
-    for ($i = 0; $i -lt $displayCount; $i++) {
-        $method = $uncoveredMethods[$i]
+    foreach ($method in $uncoveredMethods) {
         $summaryContent += "- ``$($method.Display)```n"
-    }
-    if ($uncoveredMethods.Count -gt 20) {
-        $summaryContent += "- ... and $($uncoveredMethods.Count - 20) more`n"
     }
     $summaryContent += "`n"
 }
@@ -484,29 +476,18 @@ if ($noLineMethods.Count -gt 0) {
 $partialEntries = @($partiallyCoveredMethods.Keys | Where-Object { $_ -notmatch '\|Display$' })
 if ($partialEntries.Count -gt 0) {
     $summaryContent += "**Partially Covered Methods ($($partialEntries.Count)):**`n"
-    $shown = 0
-    foreach ($methodKey in ($partialEntries | Sort-Object | Select-Object -First 10)) {
+    foreach ($methodKey in ($partialEntries | Sort-Object)) {
         $display = $partiallyCoveredMethods["$methodKey|Display"]
         $lines = @($partiallyCoveredMethods[$methodKey].Keys | Sort-Object)
-        $summaryContent += "- ``$display`` - Lines: $($lines[0..4] -join ', ')"
-        if ($lines.Count -gt 5) {
-            $summaryContent += " ... (+$($lines.Count - 5) more)"
-        }
-        $summaryContent += "`n"
-        $shown++
+        $summaryContent += "- ``$display`` - Lines: $($lines -join ', ')`n"
     }
-    if ($partialEntries.Count -gt 10) {
-        $summaryContent += "- ... and $($partialEntries.Count - 10) more methods`n"
-    }
+    $summaryContent += "`n"
 }
 
 if ($reportedBranches.Count -gt 0) {
     $summaryContent += "**Partially Covered Branches ($($reportedBranches.Count)):**`n"
-    foreach ($branchLine in (Format-BranchList @($reportedBranches | Select-Object -First 20))) {
+    foreach ($branchLine in (Format-BranchList $reportedBranches)) {
         $summaryContent += "$branchLine`n"
-    }
-    if ($reportedBranches.Count -gt 20) {
-        $summaryContent += "- ... and $($reportedBranches.Count - 20) more`n"
     }
     $summaryContent += "`n"
 }

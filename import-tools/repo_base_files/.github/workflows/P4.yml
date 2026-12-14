@@ -344,6 +344,51 @@ jobs:
         $comment += "*Coverage generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss UTC')*  `n"
         $comment += "*Workflow run: [#${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})*`n"
         
+        # GitHub rejects issue comments longer than 65536 characters, and the
+        # coverage summary now lists every method and branch instead of cutting
+        # the tail off. Only when the comment would not fit, trim the detail
+        # lines inside the summary's code fence (never the headline numbers)
+        # and point at the artifact that keeps the full text. Below the limit
+        # the summary is embedded untouched.
+        $maxCommentChars = 65000
+        if ($comment.Length -gt $maxCommentChars) {
+          $summaryStart = $comment.IndexOf("### 📊 Coverage Summary")
+          if ($summaryStart -ge 0) {
+            $fenceStart = $comment.IndexOf('```text', $summaryStart)
+            $fenceEnd = if ($fenceStart -ge 0) { $comment.IndexOf('```', $fenceStart + 7) } else { -1 }
+            if ($fenceStart -ge 0 -and $fenceEnd -gt $fenceStart) {
+              $bodyStart = $comment.IndexOf("`n", $fenceStart) + 1
+              $body = $comment.Substring($bodyStart, $fenceEnd - $bodyStart)
+              $trimNote = "[summary truncated to fit GitHub's comment size limit - full text in coverage-report/coverage-summary.txt (coverage-reports artifact)]`n"
+              $allowed = $body.Length - ($comment.Length - $maxCommentChars) - $trimNote.Length
+              if ($allowed -lt 0) {
+                $allowed = 0
+              }
+              if ($allowed -lt $body.Length) {
+                $kept = $body.Substring(0, $allowed)
+                $lastNewline = $kept.LastIndexOf("`n")
+                if ($lastNewline -ge 0) {
+                  $kept = $kept.Substring(0, $lastNewline + 1)
+                }
+                $comment = $comment.Substring(0, $bodyStart) + $kept + $trimNote + $comment.Substring($fenceEnd)
+              }
+            }
+          }
+          # Last resort for a report whose other sections alone exceed the cap.
+          if ($comment.Length -gt $maxCommentChars) {
+            $comment = $comment.Substring(0, $maxCommentChars - 200)
+            $lastNewline = $comment.LastIndexOf("`n")
+            if ($lastNewline -ge 0) {
+              $comment = $comment.Substring(0, $lastNewline + 1)
+            }
+            # Do not leave a code fence half open where the text was cut.
+            if ((([regex]::Matches($comment, '```')).Count % 2) -ne 0) {
+              $comment += '```' + "`n"
+            }
+            $comment += "`n[comment truncated to fit GitHub's size limit - full report in the coverage-reports artifact]`n"
+          }
+        }
+        
         # Save to file
         $comment | Out-File -FilePath $commentFile -Encoding UTF8
         
