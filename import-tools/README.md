@@ -1,5 +1,7 @@
 # import-tools
 
+> Graders/instructors: start with the [User Manual](USER_MANUAL.md) — step-by-step usage for quarter setup and per-assignment uploads.
+
 Make sure you have installed [Bun](https://bun.sh) in your system.
 
 To install dependencies:
